@@ -367,6 +367,39 @@
           "receipt": "/var/backups/litterbox/release-v50-20261205-213429/receipt.json"
         }
       }
+    },
+    {
+      "versionCode": 51,
+      "versionName": "0.1-69",
+      "package": "org.qtproject.example.litterbox_qt",
+      "sha256": "adbae75d403a430a88a3ede8a08f73df7eba5cea42e0896f1c8ae39f19d53574",
+      "bytes": 21967936,
+      "servedPath": "/opt/litterbox/server/litterbox-qt-v51-adbae75d.apk",
+      "source": "9e59ee3e5557e417ad756e004285d8448fb4dd88",
+      "publishedAt": "2026-12-06T02:44:16+04:00",
+      "receipt": "/var/backups/litterbox/release-v51-20261205-224306/receipt.json",
+      "artifacts": {
+        "server": {
+          "versionName": "0.1-69",
+          "source": "9e59ee3e5557e417ad756e004285d8448fb4dd88",
+          "sha256": "0b5a643cf60457c8669db37588e79105496a389436cee5b17b19575ec0bbcbec",
+          "binary_sha256": "48c1ce39ad446f0ad298bfdc0312e57cd38ab659a957459dc38873fd99e48b03",
+          "bytes": 8999600,
+          "deb": "litterbox-server",
+          "deb_path": "/home/kom/proj/ai_pr/litterbox-release-v51-20261206/release-artifacts/litterbox-server_0.1-69_amd64.deb",
+          "receipt": "/var/backups/litterbox/release-v51-20261205-224306/receipt.json"
+        },
+        "desktop": {
+          "versionName": "0.1-69",
+          "source": "9e59ee3e5557e417ad756e004285d8448fb4dd88",
+          "sha256": "065636050695e77fa55a08ab4d50325584def383c2e7e93dc655b7a51d7b1272",
+          "binary_sha256": "2570c55ec347507a7ff8c3b051f1985ba812552ecc503b680b136a2f4252bf3e",
+          "bytes": 673168,
+          "deb": "litterbox-qt",
+          "deb_path": "/home/kom/proj/ai_pr/litterbox-release-v51-20261206/release-artifacts/litterbox-qt_0.1-69_amd64.deb",
+          "receipt": "/var/backups/litterbox/release-v51-20261205-224306/receipt.json"
+        }
+      }
     }
   ]
 }
