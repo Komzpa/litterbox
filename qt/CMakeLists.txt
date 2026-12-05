@@ -78,8 +78,6 @@ set(LB_DEFAULT_SERVER_URL "" CACHE STRING "Compiled-in default Litterbox server 
 target_compile_definitions(litterbox-qt PRIVATE LB_DEFAULT_SERVER_URL="${LB_DEFAULT_SERVER_URL}")
 set(LB_DEFAULT_LOCAL_SERVER_URL "" CACHE STRING "Compiled-in optional local LAN Litterbox server URL")
 target_compile_definitions(litterbox-qt PRIVATE LB_DEFAULT_LOCAL_SERVER_URL="${LB_DEFAULT_LOCAL_SERVER_URL}")
-set(LB_DEFAULT_LOCAL_SERVER_URL "" CACHE STRING "Compiled-in optional local LAN Litterbox server URL")
-target_compile_definitions(litterbox-qt PRIVATE LB_DEFAULT_LOCAL_SERVER_URL="${LB_DEFAULT_LOCAL_SERVER_URL}")
 
 # Page content under qt/pages is owned by the QML slice; the shell only loads
 # it when present. Embed the same files as raw resources as well: on Android
