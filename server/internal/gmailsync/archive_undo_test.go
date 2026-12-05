@@ -18,7 +18,6 @@ import (
 	"github.com/Komzpa/litterbox/server/internal/cards"
 	"github.com/Komzpa/litterbox/server/internal/httpapi"
 	"github.com/Komzpa/litterbox/server/internal/mailbody"
-	"github.com/Komzpa/litterbox/server/internal/mailhtml"
 	"github.com/Komzpa/litterbox/server/internal/ops"
 	"github.com/Komzpa/litterbox/server/internal/sources/agents"
 	"github.com/google/uuid"
@@ -100,7 +99,7 @@ func startNativeConsumer(t *testing.T, f *spamFixture) *httptest.Server {
 	mux.Handle("GET /v1/cards/{id}/body", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		tenant, ok := cards.TenantFrom(r.Context())
 		if !ok { http.Error(w, "unauthorized", http.StatusUnauthorized); return }
-		mailbody.Handler{DB: db, Images: mailhtml.NewImageFetcher(nil, nil)}.ServeHTTP(w, r.WithContext(agents.WithTenant(r.Context(), tenant)))
+		mailbody.Handler{DB: db}.ServeHTTP(w, r.WithContext(agents.WithTenant(r.Context(), tenant)))
     }))
     mux.HandleFunc("POST /v1/__test/external-archive/{id}", func(w http.ResponseWriter, r *http.Request) {
         tenant, ok := cards.TenantFrom(r.Context())

@@ -283,3 +283,82 @@ func TestSanitizeSkipsTrackerRulesForInlineDataImages(t *testing.T) {
 		t.Fatal("inline images were dropped")
 	}
 }
+
+func TestHandlerWithoutImagesServesUnavailableImmediately(t *testing.T) {
+	if os.Getenv("CARD_TEST_POSTGRES") != "1" {
+		t.Skip("run under pg_virtualenv with CARD_TEST_POSTGRES=1")
+	}
+	tdb := testdb.Setup(t)
+	db, err := sql.Open("pgx", tdb.DSN)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	db.SetMaxOpenConns(1)
+	paths, err := filepath.Glob("../../db/0*.sql")
+	if err != nil || len(paths) == 0 {
+		t.Fatalf("migration discovery: %v", err)
+	}
+	for _, p := range paths {
+		body, e := os.ReadFile(p)
+		if e != nil {
+			t.Fatal(e)
+		}
+		if _, e = db.Exec(tdb.Migration(string(body))); e != nil {
+			t.Fatalf("migration %s: %v", p, e)
+		}
+	}
+	tenant := uuid.MustParse("bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb")
+	account := uuid.MustParse("eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee")
+	mailCard := uuid.MustParse("12345678-1234-4123-8123-123456789abc")
+	if _, err = db.Exec(`INSERT INTO tenants(id) VALUES($1)`, tenant); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = db.Exec(`SET ROLE ` + tdb.Role); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = db.Exec(`SELECT set_config('litterbox.tenant_id',$1,false)`, tenant.String()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = db.Exec(`INSERT INTO accounts(tenant_id,id,address,refresh_token) VALUES($1,$2,'user@example.com',decode('00','hex'))`, tenant, account); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = db.Exec(`INSERT INTO cards(tenant_id,id,source,account_id,gmail_thread_id,subject) VALUES($1,$2,'mail',$3,'thread-slow','Slow images')`, tenant, mailCard, account); err != nil {
+		t.Fatal(err)
+	}
+	rawHTML := `<p>Boarding</p><script>evil()</script><img data-original-src="https://slow.invalid/a.png" data-fetch-state="unavailable"><img src="https://slow.invalid/b.png" width="300" height="200">`
+	if _, err = db.Exec(`INSERT INTO card_bodies(tenant_id,card_id,html) VALUES($1,$2,$3)`, tenant, mailCard, rawHTML); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = db.Exec(`INSERT INTO messages(tenant_id,id,card_id,gmail_message_id,labels,html,text,body_hash,received_at) VALUES($1,'99999999-9999-4999-8999-999999999999',$2,'slow-msg','{}',$3,'',decode('00','hex'),now())`, tenant, mailCard, rawHTML); err != nil {
+		t.Fatal(err)
+	}
+	req := httptest.NewRequest(http.MethodGet, "/v1/cards/"+mailCard.String()+"/body", nil)
+	req = req.WithContext(agents.WithTenant(req.Context(), tenant.String()))
+	req.SetPathValue("id", mailCard.String())
+	w := httptest.NewRecorder()
+	start := time.Now()
+	(Handler{DB: db}).ServeHTTP(w, req)
+	elapsed := time.Since(start)
+	if w.Code != http.StatusOK {
+		t.Fatalf("status=%d body=%s", w.Code, w.Body.String())
+	}
+	if elapsed > 2*time.Second {
+		t.Fatalf("expected immediate serve without network fetch, took %v", elapsed)
+	}
+	var resp struct {
+		HTML     string          `json:"html"`
+		Messages []threadMessage `json:"messages"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
+		t.Fatal(err)
+	}
+	for _, html := range []string{resp.HTML, resp.Messages[0].HTML} {
+		if strings.Contains(html, "<script") || !strings.Contains(html, "Image unavailable") {
+			t.Fatalf("unexpected sanitized html: %q", html)
+		}
+		if strings.Contains(html, ` src="https://`) {
+			t.Fatalf("remote src leaked to client: %q", html)
+		}
+	}
+}

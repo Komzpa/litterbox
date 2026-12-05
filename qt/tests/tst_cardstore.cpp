@@ -193,6 +193,31 @@ private slots:
         store.refresh();
         QCOMPARE(requests.size(), 3);
     }
+    void retrySyncClearsBodyRetryDelayWhileRespectingRateLimit() {
+        QTemporaryDir directory;
+        CardStore store;
+        QVERIFY(store.open(directory.filePath("retry-bodies.sqlite")));
+        store.setOnline(true);
+        QSignalSpy bodyRequests(&store, &CardStore::requestMailBodyGet);
+        const QVariantMap sections{
+            {"now", QVariantList{QVariantMap{{"id", "card-retry"}, {"source", "mail"}}}},
+            {"later", QVariantList{}},
+            {"missed", QVariantList{}},
+        };
+        QVERIFY(store.applyRemoteCards(sections));
+        QCOMPARE(bodyRequests.size(), 1);
+        store.reportMailBodyFailed(QStringLiteral("card-retry"), 500);
+        // Backoff prevents immediate re-request without retrySync().
+        QVERIFY(store.applyRemoteCards(sections));
+        QCOMPARE(bodyRequests.size(), 1);
+        // retrySync() clears per-card backoff and triggers immediate body prefetch.
+        store.retrySync();
+        QCOMPARE(bodyRequests.size(), 2);
+        // A 429 rate-limit parks the whole queue; retrySync() must still respect m_bodyBackoff.
+        store.reportMailBodyFailed(QStringLiteral("card-retry"), 429);
+        store.retrySync();
+        QCOMPARE(bodyRequests.size(), 2);
+    }
     void diagnosticSpoolPreservesMailOutboxAndUndo_data() {
         QTest::addColumn<int>("diagnosticStatus");
         for (int status : {200, 422, 503})

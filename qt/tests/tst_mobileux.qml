@@ -489,22 +489,29 @@ TestCase {
         store.pendingOps = 0
         store.online = true
         compare(inbox.lastSyncAt, 0)
-        verify(row.visible)
+        verify(!row.visible, "online background body prefetch must keep the top bar quiet")
+        verify(inbox.offlineSummary().indexOf("offline storage") < 0)
+        verify(inbox.offlineSummary().indexOf("Offline content sync") < 0)
+        verify(inbox.offlineSummary().indexOf("synced") < 0)
         verify(inbox.contentSyncIncomplete)
         store.mailSyncStateChanged()
         compare(inbox.lastSyncAt, 0, "metadata/missing bodies cannot report completed sync")
         store.mailSyncPending = 0
         store.mailSyncStateChanged()
         compare(inbox.lastSyncAt, 0, "body persistence must complete before claiming sync")
-        verify(row.visible)
+        verify(!row.visible)
         store.mailSyncComplete = true
         store.mailSyncStateChanged()
         verify(inbox.lastSyncAt > 0)
-        tryCompare(row, "visible", false)
+        verify(!row.visible)
+        verify(inbox.offlineSummary().indexOf("synced") < 0)
         const completedAt = inbox.lastSyncAt
         store.online = false
+        verify(row.visible)
+        verify(inbox.offlineSummary().indexOf("synced") < 0)
         store.online = true
         compare(inbox.lastSyncAt, completedAt, "reconnect must not invent a new successful sync")
+        tryCompare(row, "visible", false)
         store.online = false
         store.pendingOps = 1
         store.pendingOps = 0
@@ -522,16 +529,17 @@ TestCase {
         store.storageError("fixture background body write failed")
         compare(inbox.localStorageError, "")
         verify(inbox.offlineSummary().indexOf("draft") < 0)
-        verify(row.visible)
+        verify(inbox.offlineSummary().indexOf("offline storage") < 0)
+        verify(!row.visible, "background body prefetch stays quiet when online")
         store.online = false
+        verify(row.visible)
         store.online = true
         store.mailSyncPending = 0
         store.mailSyncStateChanged()
         compare(inbox.lastSyncAt, 0, "reconnect and optimistic cache are not durable recovery")
-        verify(row.visible)
+        verify(!row.visible)
         tryCompare(inbox, "operationError", "", 8500)
         compare(inbox.lastSyncAt, 0, "notice expiry is not durable recovery")
-        verify(row.visible)
         store.mailSyncComplete = true
         store.mailSyncStateChanged()
         verify(inbox.lastSyncAt > 0)

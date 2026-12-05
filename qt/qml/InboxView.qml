@@ -844,7 +844,7 @@ ApplicationWindow {
     property bool offlineDetailsShown: false
     readonly property bool contentSyncIncomplete: store.mailSyncComplete === false
     readonly property bool syncStatusVisible: !store.online || store.pendingOps > 0
-        || store.saveFailed === true || contentSyncIncomplete || localStorageError.length > 0
+        || store.saveFailed === true || localStorageError.length > 0
     function recordCompletedSync() {
         if (store.online && store.mailSyncComplete === true && store.pendingOps === 0 && !store.saveFailed && !localStorageError)
             lastSyncAt = Date.now()
@@ -862,10 +862,6 @@ ApplicationWindow {
         if (!store.online) parts.push(qsTr("Can't reach the server"))
         else if (store.saveFailed) parts.push(qsTr("Couldn't save to server"))
         if (store.pendingOps > 0) parts.push(qsTr("%n change waiting", "", store.pendingOps))
-        if (contentSyncIncomplete) parts.push(store.mailSyncPending > 0
-            ? qsTr("%n email waiting for offline storage", "", store.mailSyncPending)
-            : qsTr("Offline content sync incomplete"))
-        if (lastSyncAt > 0) parts.push(qsTr("synced %1").arg(Qt.formatTime(new Date(lastSyncAt), "HH:mm")))
         return parts.join(" · ")
     }
 

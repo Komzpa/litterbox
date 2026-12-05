@@ -6,7 +6,9 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/Komzpa/litterbox/server/internal/mailhtml"
 )
@@ -85,5 +87,38 @@ func TestUnavailableImageWithoutFetcherIsExplicit(t *testing.T) {
 	again, _ := Sanitize(context.Background(), got, nil)
 	if strings.Count(again, "open original") != 1 {
 		t.Fatal("duplicated placeholder", again)
+	}
+}
+func TestSanitizeDeduplicatesAndFetchesImagesConcurrently(t *testing.T) {
+	var requests atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests.Add(1)
+		time.Sleep(150 * time.Millisecond)
+		w.Header().Set("Content-Type", "image/png")
+		w.Write([]byte("img-" + r.URL.Path))
+	}))
+	defer srv.Close()
+	fetcher := mailhtml.NewImageFetcher(imageResolver{}, imageDialer{strings.TrimPrefix(srv.URL, "http://")})
+	source := `<img src="http://images.example.org/dup.png">` +
+		`<img src="http://images.example.org/dup.png">` +
+		`<img src="http://images.example.org/dup.png">` +
+		`<img src="http://images.example.org/dup.png">` +
+		`<img src="http://images.example.org/two.png">` +
+		`<img src="http://images.example.org/three.png">` +
+		`<img src="http://images.example.org/four.png">`
+	start := time.Now()
+	got, err := Sanitize(context.Background(), source, fetcher)
+	elapsed := time.Since(start)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if requests.Load() != 4 {
+		t.Fatalf("expected 4 unique HTTP requests (deduped 4x dup.png), got %d", requests.Load())
+	}
+	if elapsed > 450*time.Millisecond {
+		t.Fatalf("expected bounded concurrent fetch (<450ms for 4x150ms), took %v", elapsed)
+	}
+	if strings.Count(got, `data-fetch-state="available"`) != 7 {
+		t.Fatalf("expected all 7 img nodes to be inlined, got %s", got)
 	}
 }

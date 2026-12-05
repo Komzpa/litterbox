@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"sync"
 	"time"
 
 	"golang.org/x/net/html"
@@ -72,6 +73,7 @@ func (h Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	messages := []threadMessage{}
+	var plainOnly []bool
 	if source == "mail" {
 		rows, queryErr := tx.QueryContext(r.Context(), `SELECT id::text,gmail_message_id,sender_name,sender_address,received_at,html,text,('UNREAD' = ANY(labels)) FROM messages WHERE tenant_id=$1 AND card_id=$2 AND `+mailvisibility.SQL+` ORDER BY received_at ASC,gmail_message_id ASC`, tenantID, cardID)
 		if queryErr != nil {
@@ -92,16 +94,9 @@ func (h Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			if isPlain {
 				message.HTML = "<pre>" + stdhtml.EscapeString(plain) + "</pre>"
 			}
-			if message.HTML != "" && !isPlain {
-				message.HTML, queryErr = Sanitize(r.Context(), message.HTML, h.Images)
-				if queryErr != nil {
-					rows.Close()
-					http.Error(w, "internal server error", 500)
-					return
-				}
-			}
 			message.ReceivedAt = received.UTC().Format(time.RFC3339Nano)
 			messages = append(messages, message)
+			plainOnly = append(plainOnly, isPlain)
 		}
 		queryErr = rows.Err()
 		rows.Close()
@@ -114,6 +109,21 @@ func (h Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			if err != nil {
 				http.Error(w, "internal server error", 500)
 				return
+			}
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		http.Error(w, "internal server error", 500)
+		return
+	}
+	if source == "mail" {
+		for i := range messages {
+			if messages[i].HTML != "" && !plainOnly[i] {
+				messages[i].HTML, err = Sanitize(r.Context(), messages[i].HTML, h.Images)
+				if err != nil {
+					http.Error(w, "internal server error", 500)
+					return
+				}
 			}
 			if messages[i].HTML == "" && len(messages[i].Invitations) == 0 {
 				messages[i].HTML = "<p>Unsupported/empty message — open in Gmail</p>"
@@ -132,10 +142,6 @@ func (h Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 	} else {
 		clean = raw
-	}
-	if err := tx.Commit(); err != nil {
-		http.Error(w, "internal server error", 500)
-		return
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "private, no-store")
@@ -191,10 +197,87 @@ func gmailSourceURL(address, threadID string) string {
 	return "https://mail.google.com/mail/?authuser=" + url.QueryEscape(address) + "#all/" + url.PathEscape(threadID)
 }
 
+type fetchedImage struct {
+	img mailhtml.Image
+	err error
+}
+
+func collectImageURLs(root *html.Node) []string {
+	var urls []string
+	seen := map[string]struct{}{}
+	var collect func(*html.Node)
+	collect = func(n *html.Node) {
+		for c := n.FirstChild; c != nil; c = c.NextSibling {
+			if c.Type == html.ElementNode && (c.Data == "script" || c.Data == "iframe" || c.Data == "object" || c.Data == "embed" || c.Data == "form") {
+				continue
+			}
+			if c.Type == html.ElementNode && attr(c, "data-image-placeholder") == "true" {
+				continue
+			}
+			if c.Type == html.ElementNode && c.Data == "img" {
+				src := attr(c, "src")
+				if original := attr(c, "data-original-src"); original != "" {
+					src = original
+				}
+				if !tracker(src, c.Attr) {
+					low := strings.ToLower(src)
+					alreadyCached := strings.HasPrefix(attr(c, "src"), "data:image/") && attr(c, "data-fetch-state") == "available"
+					if (strings.HasPrefix(low, "http://") || strings.HasPrefix(low, "https://")) && !alreadyCached {
+						if _, ok := seen[src]; !ok {
+							seen[src] = struct{}{}
+							urls = append(urls, src)
+						}
+					}
+				}
+			}
+			collect(c)
+		}
+	}
+	collect(root)
+	return urls
+}
+
+func fetchUniqueImages(ctx context.Context, urls []string, fetcher *mailhtml.ImageFetcher) map[string]fetchedImage {
+	out := make(map[string]fetchedImage, len(urls))
+	if fetcher == nil || len(urls) == 0 {
+		return out
+	}
+	results := make([]fetchedImage, len(urls))
+	jobs := make(chan int, len(urls))
+	for i := range urls {
+		jobs <- i
+	}
+	close(jobs)
+	workers := 4
+	if len(urls) < workers {
+		workers = len(urls)
+	}
+	var wg sync.WaitGroup
+	wg.Add(workers)
+	for w := 0; w < workers; w++ {
+		go func() {
+			defer wg.Done()
+			for i := range jobs {
+				img, err := fetcher.FetchImage(ctx, urls[i])
+				results[i] = fetchedImage{img: img, err: err}
+			}
+		}()
+	}
+	wg.Wait()
+	for i, u := range urls {
+		out[u] = results[i]
+	}
+	return out
+}
+
 func Sanitize(ctx context.Context, source string, fetcher *mailhtml.ImageFetcher) (string, error) {
 	root, err := html.Parse(strings.NewReader(source))
 	if err != nil {
 		return "", err
+	}
+	var fetchedImages map[string]fetchedImage
+	if fetcher != nil {
+		fetchedImages = fetchUniqueImages(ctx, collectImageURLs(root), fetcher)
 	}
 	var walk func(*html.Node)
 	walk = func(n *html.Node) {
@@ -220,7 +303,7 @@ func Sanitize(ctx context.Context, source string, fetcher *mailhtml.ImageFetcher
 					c = next
 					continue
 				}
-				prepareImage(ctx, c, src, fetcher)
+				prepareImage(ctx, c, src, fetcher, fetchedImages)
 			}
 			if c.Type == html.ElementNode {
 				attrs := c.Attr[:0]
@@ -293,7 +376,7 @@ func setAttr(n *html.Node, key, value string) {
 	}
 	n.Attr = append(n.Attr, html.Attribute{Key: key, Val: value})
 }
-func prepareImage(ctx context.Context, n *html.Node, original string, fetcher *mailhtml.ImageFetcher) {
+func prepareImage(ctx context.Context, n *html.Node, original string, fetcher *mailhtml.ImageFetcher, fetchedImages map[string]fetchedImage) {
 	low := strings.ToLower(original)
 	if !strings.HasPrefix(low, "http://") && !strings.HasPrefix(low, "https://") {
 		return
@@ -303,7 +386,13 @@ func prepareImage(ctx context.Context, n *html.Node, original string, fetcher *m
 	if strings.HasPrefix(attr(n, "src"), "data:image/") && attr(n, "data-fetch-state") == "available" {
 		return
 	}
-	fetched, err := fetcher.FetchImage(ctx, original)
+	var fetched mailhtml.Image
+	err := errors.New("image fetcher is not configured")
+	if res, ok := fetchedImages[original]; ok {
+		fetched, err = res.img, res.err
+	} else if fetcher != nil {
+		fetched, err = fetcher.FetchImage(ctx, original)
+	}
 	if err == nil {
 		setAttr(n, "src", "data:"+fetched.ContentType+";base64,"+base64.StdEncoding.EncodeToString(fetched.Bytes))
 		setAttr(n, "data-fetch-state", "available")

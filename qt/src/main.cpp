@@ -486,23 +486,30 @@ int main(int argc, char *argv[])
                 store.applyRemoteSenderPhoto(senderPhotoRequests.take(id), data, contentType);
             }
         });
-    QObject::connect(&api, &Api::requestFailed, &app,
-        [&](int id, int status, const QString &error, const QJsonValue &data) {
-            if (crashUploader.ownsRequest(id)) return; // Diagnostics never change card sync state.
-            if (cardsRequests.remove(id)) cardEventRefresh.snapshotFinished();
-            if (status == 0) store.reportOffline(error);
-            if (mailBodyRequests.contains(id)) store.reportMailBodyFailed(mailBodyRequests.take(id), status);
-            if (senderPhotoRequests.contains(id)) store.reportSenderPhotoFailed(senderPhotoRequests.take(id), status);
-        });
-
     QTimer reconnect;
     reconnect.setSingleShot(true);
     int retrySeconds = 1, streamId = -1;
     bool cardEvent = false;
     auto openStream = [&] { streamId = api.stream(QStringLiteral("/v1/cards/events")); };
+
+    QObject::connect(&api, &Api::requestFailed, &app,
+        [&](int id, int status, const QString &error, const QJsonValue &data) {
+            if (crashUploader.ownsRequest(id)) return; // Diagnostics never change card sync state.
+            const bool isBody = mailBodyRequests.contains(id);
+            const bool isPhoto = senderPhotoRequests.contains(id);
+            if (cardsRequests.remove(id)) cardEventRefresh.snapshotFinished();
+            if (status == 0 && ((!isBody && !isPhoto) || streamId == -1)) store.reportOffline(error);
+            if (isBody) store.reportMailBodyFailed(mailBodyRequests.take(id), status);
+            if (isPhoto) store.reportSenderPhotoFailed(senderPhotoRequests.take(id), status);
+        });
+
     QObject::connect(&reconnect, &QTimer::timeout, &app, openStream);
     QObject::connect(&api, &Api::streamLine, &app, [&](int id, const QString &line) {
         if (id != streamId) return;
+        if (!line.isEmpty() && !store.online()) {
+            retrySeconds = 1;
+            store.setOnline(true);
+        }
         if (line.startsWith(QStringLiteral("event:"))) cardEvent = line.mid(6).trimmed() == QStringLiteral("cards");
         if (line.isEmpty() && cardEvent) {
             cardEvent = false;
@@ -518,6 +525,15 @@ int main(int argc, char *argv[])
         store.reportOffline(error);
         reconnect.start(retrySeconds * 1000);
         retrySeconds = qMin(retrySeconds * 2, 10);
+    });
+    QObject::connect(&app, &QGuiApplication::applicationStateChanged, &app, [&](Qt::ApplicationState state) {
+        if (state != Qt::ApplicationActive || api.token().isEmpty()) return;
+        if (streamId == -1) {
+            reconnect.stop();
+            retrySeconds = 1;
+            openStream();
+        }
+        if (!store.online()) store.retrySync();
     });
 
     // Pages are owned by the QML slice; load their entrypoint if present.

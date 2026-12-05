@@ -668,8 +668,11 @@ void CardStore::refresh() {
 void CardStore::retrySync() {
     qCDebug(lcRetry) << "retrySync entry online=" << m_online << "open=" << m_open
                      << "gateBypassed=" << (!m_online && m_open);
-    if (m_online) refresh();
-    else if (m_open) {
+    if (m_online) {
+        m_bodyRetryAfter.clear();
+        refresh();
+        queueMailBodyPrefetch();
+    } else if (m_open) {
         qCDebug(lcRetry) << "retrySync emitting requestCards online=false open=true gateBypassed=true seq=" << (m_cardsRequestSequence + 1);
         emit requestCards(QStringLiteral("/v1/cards"), ++m_cardsRequestSequence);
     }

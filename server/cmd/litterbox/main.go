@@ -21,7 +21,6 @@ import (
 	"github.com/Komzpa/litterbox/server/internal/ingest"
 	"github.com/Komzpa/litterbox/server/internal/journal"
 	"github.com/Komzpa/litterbox/server/internal/mailbody"
-	"github.com/Komzpa/litterbox/server/internal/mailhtml"
 	"github.com/Komzpa/litterbox/server/internal/offline"
 	"github.com/Komzpa/litterbox/server/internal/ops"
 	"github.com/Komzpa/litterbox/server/internal/reminders"
@@ -183,7 +182,7 @@ func main() {
 		cardMux := http.NewServeMux()
 		cardHandler.Routes(cardMux)
 		mux.Handle("/v1/cards", devOnly(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { cardMux.ServeHTTP(w, r) })))
-		mux.Handle("GET /v1/cards/{id}/body", devOnly(mailbody.Handler{DB: db, Images: mailhtml.NewImageFetcher(nil, nil)}))
+		mux.Handle("GET /v1/cards/{id}/body", devOnly(mailbody.Handler{DB: db}))
 		mux.Handle("GET /v1/cards/{id}/mail-files/{fileID}", devOnly(http.HandlerFunc(mailbody.Handler{DB: db}.DownloadFile)))
 		// R67: authenticated card-scoped Google sender photo (server-mediated
 		// bytes; no provider URLs, tokens, or addresses in URLs/logs).
