@@ -33,6 +33,7 @@ type Handler struct {
 	deviceLimiter      *TokenBucket
 	diagnosticsLimiter *IPLimiter
 	devTenant          string
+	ServerID           func(context.Context) string
 }
 
 func NewHandler(store Store, devTenant string) *Handler {
@@ -88,6 +89,11 @@ func (h *Handler) Middleware(next http.Handler) http.Handler {
 				return
 			}
 			d := Device{TenantID: h.devTenant, DeviceID: "development"}
+			if h.ServerID != nil {
+				if id := h.ServerID(r.Context()); id != "" {
+					w.Header().Set("X-Litterbox-Server-Id", id)
+				}
+			}
 			ctx := context.WithValue(r.Context(), contextKey{}, d)
 			ctx = cards.WithTenant(ctx, d.TenantID)
 			next.ServeHTTP(w, r.WithContext(ctx))
@@ -119,6 +125,11 @@ func (h *Handler) Middleware(next http.Handler) http.Handler {
 			w.Header().Set("Retry-After", "1")
 			writeError(w, 429, "rate limit exceeded")
 			return
+		}
+		if h.ServerID != nil {
+			if id := h.ServerID(r.Context()); id != "" {
+				w.Header().Set("X-Litterbox-Server-Id", id)
+			}
 		}
 		ctx := context.WithValue(r.Context(), contextKey{}, d)
 		ctx = cards.WithTenant(ctx, d.TenantID)

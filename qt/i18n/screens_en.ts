@@ -202,6 +202,11 @@
         <translation>update download failed (HTTP %1)</translation>
     </message>
     <message>
+        <location filename="../src/androidupdater.cpp" line="470"/>
+        <source>invalid partial update response</source>
+        <translation>invalid partial update response</translation>
+    </message>
+    <message>
         <location filename="../src/androidupdater.cpp" line="462"/>
         <source>update checksum verification failed</source>
         <translation>update checksum verification failed</translation>
@@ -709,6 +714,11 @@
         <translation>Checking for updates…</translation>
     </message>
     <message>
+        <location filename="../qml/InboxView.qml" line="1202"/>
+        <source>Downloading update (%1%)…</source>
+        <translation>Downloading update (%1%)…</translation>
+    </message>
+    <message>
         <location filename="../qml/InboxView.qml" line="1019"/>
         <source>No update available</source>
         <translation>No update available</translation>
@@ -1157,6 +1167,26 @@
         <translation>Server URL saved.</translation>
     </message>
     <message>
+        <location filename="../pages/SettingsPage.qml" line="94"/>
+        <source>Local home server URL (optional)</source>
+        <translation>Local home server URL (optional)</translation>
+    </message>
+    <message>
+        <location filename="../pages/SettingsPage.qml" line="107"/>
+        <source>Enter a valid HTTP or HTTPS local URL, or leave blank.</source>
+        <translation>Enter a valid HTTP or HTTPS local URL, or leave blank.</translation>
+    </message>
+    <message>
+        <location filename="../pages/SettingsPage.qml" line="113"/>
+        <source>Connected via local server</source>
+        <translation>Connected via local server</translation>
+    </message>
+    <message>
+        <location filename="../pages/SettingsPage.qml" line="113"/>
+        <source>Using primary server</source>
+        <translation>Using primary server</translation>
+    </message>
+    <message>
         <location filename="../pages/SettingsPage.qml" line="102"/>
         <source>Enrollment</source>
         <translation>Enrollment</translation>
@@ -1204,6 +1234,11 @@ Tenant: %3</translation>
         <location filename="../pages/SettingsPage.qml" line="131"/>
         <source>Checking updates…</source>
         <translation>Checking updates…</translation>
+    </message>
+    <message>
+        <location filename="../pages/SettingsPage.qml" line="161"/>
+        <source>Downloading update (%1%)…</source>
+        <translation>Downloading update (%1%)…</translation>
     </message>
     <message>
         <location filename="../pages/SettingsPage.qml" line="131"/>

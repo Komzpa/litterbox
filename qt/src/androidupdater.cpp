@@ -11,7 +11,6 @@
 #include <QNetworkReply>
 #include <QNetworkRequest>
 #include <QRegularExpression>
-#include <QSaveFile>
 #include <QStandardPaths>
 #include <QUrl>
 
@@ -39,6 +38,19 @@ bool validSha256(const QString &value)
 {
     static const QRegularExpression pattern(QStringLiteral("\\A[0-9a-fA-F]{64}\\z"));
     return pattern.match(value).hasMatch();
+}
+
+QString sha256File(const QString &path, qint64 *sizeOut = nullptr)
+{
+    QFile file(path);
+    if (!file.open(QIODevice::ReadOnly))
+        return {};
+    QCryptographicHash hasher(QCryptographicHash::Sha256);
+    if (!hasher.addData(&file))
+        return {};
+    if (sizeOut)
+        *sizeOut = file.size();
+    return QString::fromLatin1(hasher.result().toHex());
 }
 } // namespace
 
@@ -93,6 +105,20 @@ bool AndroidUpdater::checkAutomatically()
     return startCheck(true);
 }
 
+void AndroidUpdater::notifyServerBuildChanged(const QString &build)
+{
+    const QString trimmed = build.trimmed();
+    if (trimmed.isEmpty() || trimmed == m_lastServerBuild)
+        return;
+    const bool initial = m_lastServerBuild.isEmpty();
+    m_lastServerBuild = trimmed;
+    if (initial)
+        return;
+    m_nextAutoCheckMs = 0;
+    m_autoFailures = 0;
+    checkAutomatically();
+}
+
 AndroidUpdater::~AndroidUpdater()
 {
     if (m_manifestReply) {
@@ -103,11 +129,11 @@ AndroidUpdater::~AndroidUpdater()
         disconnect(m_downloadReply, nullptr, this, nullptr);
         m_downloadReply->abort();
     }
-    if (m_downloadFile) {
-        m_downloadFile->cancelWriting();
-        delete m_downloadFile;
+    if (m_partFile) {
+        m_partFile->flush();
+        m_partFile->close();
+        delete m_partFile;
     }
-    delete m_hasher;
 }
 
 QString AndroidUpdater::baseUrl() const { return m_baseUrl; }
@@ -118,6 +144,15 @@ void AndroidUpdater::setBaseUrl(const QString &url)
         return;
     m_baseUrl = normalized;
     emit baseUrlChanged();
+    // Switch an active download seamlessly to the new route via HTTP Range.
+    if (m_downloadReply && !m_pendingRelativePath.isEmpty()) {
+        disconnect(m_downloadReply, nullptr, this, nullptr);
+        m_downloadReply->abort();
+        m_downloadReply->deleteLater();
+        m_downloadReply = nullptr;
+        discardDownload(false);
+        startDownload(m_pendingRelativePath);
+    }
 }
 
 QString AndroidUpdater::token() const { return m_token; }
@@ -308,6 +343,11 @@ void AndroidUpdater::onManifestFinished()
         return;
     }
     if (transportError || status != 200) {
+        if (transportError && status == 0 && m_manifestReply == nullptr) {
+            // already cleared
+        }
+        if (status == 0 && transportError)
+            emit transportFailed();
         if (!transportError && status == 503) {
             finishNoUpdate();
             return;
@@ -362,10 +402,52 @@ void AndroidUpdater::onManifestFinished()
         finishReady();
         return;
     }
+    const QString expectedSha = sha256.toLower();
+    const QString dataDir = QStandardPaths::writableLocation(QStandardPaths::AppDataLocation);
+    if (!dataDir.isEmpty()) {
+        const QString existingApk = dataDir + QStringLiteral("/update-%1.apk").arg(version);
+        if (QFileInfo::exists(existingApk)) {
+            qint64 existingSize = 0;
+            if (sha256File(existingApk, &existingSize) == expectedSha && existingSize > 0 && existingSize <= kMaxApkBytes) {
+                m_readyApkPath = existingApk;
+                m_readySha256 = expectedSha;
+                m_readyVersion = version;
+                emit readyVersionChanged();
+                finishReady();
+                return;
+            }
+            QFile::remove(existingApk);
+        }
+    }
     discardReady();
     m_pendingVersion = version;
-    m_pendingSha256 = sha256.toLower();
+    m_pendingSha256 = expectedSha;
+    m_pendingRelativePath = downloadPath;
     startDownload(downloadPath);
+}
+
+void AndroidUpdater::updateProgress(qint64 downloaded, qint64 total)
+{
+    int percent = total > 0 ? int(qBound(qint64(0), (downloaded * 100) / total, qint64(100))) : 0;
+    if (m_downloadedBytes == downloaded && m_totalBytes == total && m_downloadPercent == percent)
+        return;
+    const bool changed = m_downloadPercent != percent || m_totalBytes != total
+        || (m_totalBytes <= 0 && m_downloadedBytes != downloaded);
+    m_downloadedBytes = downloaded;
+    m_totalBytes = total;
+    m_downloadPercent = percent;
+    if (changed)
+        emit progressChanged();
+}
+
+void AndroidUpdater::resetProgress()
+{
+    if (m_downloadedBytes == 0 && m_totalBytes == 0 && m_downloadPercent == -1)
+        return;
+    m_downloadedBytes = 0;
+    m_totalBytes = 0;
+    m_downloadPercent = -1;
+    emit progressChanged();
 }
 
 void AndroidUpdater::startDownload(const QString &relativePath)
@@ -376,30 +458,90 @@ void AndroidUpdater::startDownload(const QString &relativePath)
         return;
     }
     m_apkPath = dir + QStringLiteral("/update-%1.apk").arg(m_pendingVersion);
-    // Keep at most one pending APK: drop leftovers of other releases.
-    const QStringList stale = QDir(dir).entryList({QStringLiteral("update-*.apk")}, QDir::Files);
+    m_partPath = dir + QStringLiteral("/update-%1-%2.apk.part").arg(m_pendingVersion, m_pendingSha256.left(16));
+    // Keep at most one pending APK and one partial download: drop leftovers of other releases.
+    const QStringList stale = QDir(dir).entryList({QStringLiteral("update-*.apk"), QStringLiteral("update-*.apk.part")}, QDir::Files);
     for (const QString &name : stale) {
         const QString path = dir + QLatin1Char('/') + name;
-        if (path != m_apkPath)
+        if (path != m_apkPath && path != m_partPath)
             QFile::remove(path);
     }
-    m_downloadFile = new QSaveFile(m_apkPath);
-    if (!m_downloadFile->open(QIODevice::WriteOnly)) {
-        discardDownload();
-        finishWithError(tr("could not write update file"));
-        return;
+    QFileInfo partInfo(m_partPath);
+    m_resumeOffset = partInfo.exists() ? partInfo.size() : 0;
+    if (m_resumeOffset > kMaxApkBytes) {
+        QFile::remove(m_partPath);
+        m_resumeOffset = 0;
     }
-    m_hasher = new QCryptographicHash(QCryptographicHash::Sha256);
-    m_downloadedBytes = 0;
+    m_filePrepared = false;
+    m_downloadedBytes = m_resumeOffset;
+    m_totalBytes = 0;
+    m_downloadPercent = -1;
     m_downloadError.clear();
-    m_downloadReply = m_nam->get(buildRequest(relativePath, "application/vnd.android.package-archive"));
+    QNetworkRequest req = buildRequest(relativePath, "application/vnd.android.package-archive");
+    if (m_resumeOffset > 0) {
+        req.setRawHeader("Range", "bytes=" + QByteArray::number(m_resumeOffset) + "-");
+        req.setRawHeader("If-Range", "\"" + m_pendingSha256.toLatin1() + "\"");
+    }
+    m_downloadReply = m_nam->get(req);
     connect(m_downloadReply, &QNetworkReply::readyRead, this, &AndroidUpdater::onDownloadReadyRead);
     connect(m_downloadReply, &QNetworkReply::finished, this, &AndroidUpdater::onDownloadFinished);
 }
 
+bool AndroidUpdater::prepareDownloadFile()
+{
+    if (m_filePrepared)
+        return true;
+    if (!m_downloadReply)
+        return false;
+    const int status = m_downloadReply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+    const qint64 contentLength = m_downloadReply->header(QNetworkRequest::ContentLengthHeader).toLongLong();
+    if (status == 206 && m_resumeOffset > 0) {
+        const QString contentRange = QString::fromLatin1(m_downloadReply->rawHeader("Content-Range")).trimmed();
+        static const QRegularExpression rangeRe(QStringLiteral("\\Abytes (\\d+)-(\\d+)/(\\d+|\\*)\\z"));
+        const QRegularExpressionMatch m = rangeRe.match(contentRange);
+        if (!m.hasMatch() || m.captured(1).toLongLong() != m_resumeOffset) {
+            m_downloadError = tr("invalid partial update response");
+            m_downloadReply->abort();
+            return false;
+        }
+        qint64 total = 0;
+        if (m.captured(3) != QStringLiteral("*"))
+            total = m.captured(3).toLongLong();
+        else if (contentLength > 0)
+            total = m_resumeOffset + contentLength;
+        m_partFile = new QFile(m_partPath);
+        if (!m_partFile->open(QIODevice::WriteOnly | QIODevice::Append)) {
+            delete m_partFile;
+            m_partFile = nullptr;
+            m_downloadError = tr("could not write update file");
+            m_downloadReply->abort();
+            return false;
+        }
+        m_filePrepared = true;
+        updateProgress(m_resumeOffset, total);
+        return true;
+    }
+    if (status == 200) {
+        m_partFile = new QFile(m_partPath);
+        if (!m_partFile->open(QIODevice::WriteOnly | QIODevice::Truncate)) {
+            delete m_partFile;
+            m_partFile = nullptr;
+            m_downloadError = tr("could not write update file");
+            m_downloadReply->abort();
+            return false;
+        }
+        m_filePrepared = true;
+        updateProgress(0, contentLength > 0 ? contentLength : 0);
+        return true;
+    }
+    return false;
+}
+
 void AndroidUpdater::onDownloadReadyRead()
 {
-    if (!m_downloadReply || !m_downloadFile || !m_hasher || !m_downloadError.isEmpty())
+    if (!m_downloadReply || !m_downloadError.isEmpty())
+        return;
+    if (!prepareDownloadFile())
         return;
     const QByteArray chunk = m_downloadReply->readAll();
     if (chunk.isEmpty())
@@ -409,14 +551,13 @@ void AndroidUpdater::onDownloadReadyRead()
         m_downloadReply->abort();
         return;
     }
-    const qint64 written = m_downloadFile->write(chunk);
+    const qint64 written = m_partFile->write(chunk);
     if (written != chunk.size()) {
         m_downloadError = tr("could not write complete update APK");
         m_downloadReply->abort();
         return;
     }
-    m_downloadedBytes += written;
-    m_hasher->addData(chunk);
+    updateProgress(m_downloadedBytes + written, m_totalBytes);
 }
 
 void AndroidUpdater::onDownloadFinished()
@@ -425,67 +566,109 @@ void AndroidUpdater::onDownloadFinished()
         return;
     const int status = m_downloadReply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
     const bool transportError = m_downloadReply->error() != QNetworkReply::NoError;
-    if (m_downloadError.isEmpty() && m_downloadFile && m_hasher) {
-        const QByteArray remainder = m_downloadReply->readAll();
-        if (!remainder.isEmpty()) {
+    const QByteArray remainder = m_downloadReply->readAll();
+    if (m_downloadError.isEmpty() && (status == 200 || status == 206) && !remainder.isEmpty()) {
+        if (prepareDownloadFile()) {
             if (m_downloadedBytes + remainder.size() > kMaxApkBytes) {
                 m_downloadError = tr("update APK exceeds size limit");
-            } else if (m_downloadFile->write(remainder) != remainder.size()) {
+            } else if (m_partFile->write(remainder) != remainder.size()) {
                 m_downloadError = tr("could not write complete update APK");
             } else {
-                m_downloadedBytes += remainder.size();
-                m_hasher->addData(remainder);
+                updateProgress(m_downloadedBytes + remainder.size(), m_totalBytes);
             }
         }
     }
     m_downloadReply->deleteLater();
     m_downloadReply = nullptr;
 
-    const QString downloadError = m_downloadError;
-    const QByteArray digest = m_hasher ? m_hasher->result().toHex() : QByteArray();
-    if (m_hasher) {
-        delete m_hasher;
-        m_hasher = nullptr;
+    if (m_partFile) {
+        m_partFile->flush();
+        m_partFile->close();
+        delete m_partFile;
+        m_partFile = nullptr;
     }
+
+    const QString downloadError = m_downloadError;
     if (!downloadError.isEmpty()) {
-        discardDownload();
+        discardDownload(true);
+        resetProgress();
         finishWithError(downloadError);
         return;
     }
-    if (transportError || status != 200 || m_downloadedBytes == 0) {
-        discardDownload();
+
+    if (status == 416 && !transportError && m_resumeOffset > 0) {
+        qint64 existingSize = 0;
+        if (sha256File(m_partPath, &existingSize) == m_pendingSha256 && existingSize > 0 && existingSize <= kMaxApkBytes) {
+            QFile::remove(m_apkPath);
+            if (QFile::rename(m_partPath, m_apkPath)) {
+                m_readyApkPath = m_apkPath;
+                m_readySha256 = m_pendingSha256;
+                m_readyVersion = m_pendingVersion;
+                m_apkPath.clear();
+                m_partPath.clear();
+                m_pendingRelativePath.clear();
+                resetProgress();
+                emit readyVersionChanged();
+                finishReady();
+                return;
+            }
+        }
+        discardDownload(true);
+        resetProgress();
         finishWithError(tr("update download failed (HTTP %1)").arg(status));
         return;
     }
-    if (QString::fromLatin1(digest) != m_pendingSha256) {
-        discardDownload();
+
+    if (transportError || (status != 200 && status != 206) || m_downloadedBytes == 0) {
+        if (transportError && status == 0)
+            emit transportFailed();
+        // Keep partial file on transient interruption so the next attempt resumes via Range.
+        const bool discardPart = (status == 404 || status == 410);
+        discardDownload(discardPart);
+        resetProgress();
+        finishWithError(tr("update download failed (HTTP %1)").arg(status));
+        return;
+    }
+
+    qint64 finalSize = 0;
+    const QString actualSha = sha256File(m_partPath, &finalSize);
+    if (actualSha != m_pendingSha256 || finalSize <= 0 || finalSize > kMaxApkBytes) {
+        discardDownload(true);
+        resetProgress();
         finishWithError(tr("update checksum verification failed"));
         return;
     }
-    if (!m_downloadFile || !m_downloadFile->commit()) {
-        discardDownload();
+
+    QFile::remove(m_apkPath);
+    if (!QFile::rename(m_partPath, m_apkPath)) {
+        discardDownload(true);
+        resetProgress();
         finishWithError(tr("could not finalize update file"));
         return;
     }
-    delete m_downloadFile;
-    m_downloadFile = nullptr;
     m_readyApkPath = m_apkPath;
     m_readySha256 = m_pendingSha256;
     m_readyVersion = m_pendingVersion;
     m_apkPath.clear();
+    m_partPath.clear();
+    m_pendingRelativePath.clear();
+    resetProgress();
     emit readyVersionChanged();
     finishReady();
 }
 
-void AndroidUpdater::discardDownload()
+void AndroidUpdater::discardDownload(bool deletePart)
 {
-    if (m_downloadFile) {
-        m_downloadFile->cancelWriting();
-        delete m_downloadFile;
-        m_downloadFile = nullptr;
+    if (m_partFile) {
+        m_partFile->flush();
+        m_partFile->close();
+        delete m_partFile;
+        m_partFile = nullptr;
     }
-    if (!m_apkPath.isEmpty())
-        QFile::remove(m_apkPath);
+    if (deletePart && !m_partPath.isEmpty())
+        QFile::remove(m_partPath);
+    if (deletePart)
+        m_partPath.clear();
     m_apkPath.clear();
 }
 

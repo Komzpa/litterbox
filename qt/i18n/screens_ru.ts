@@ -202,6 +202,11 @@
         <translation>загрузка обновления не удалась (HTTP %1)</translation>
     </message>
     <message>
+        <location filename="../src/androidupdater.cpp" line="470"/>
+        <source>invalid partial update response</source>
+        <translation>некорректный частичный ответ обновления</translation>
+    </message>
+    <message>
         <location filename="../src/androidupdater.cpp" line="462"/>
         <source>update checksum verification failed</source>
         <translation>проверка контрольной суммы обновления не удалась</translation>
@@ -711,6 +716,11 @@
         <translation>Проверка обновлений…</translation>
     </message>
     <message>
+        <location filename="../qml/InboxView.qml" line="1202"/>
+        <source>Downloading update (%1%)…</source>
+        <translation>Загрузка обновления (%1%)…</translation>
+    </message>
+    <message>
         <location filename="../qml/InboxView.qml" line="1019"/>
         <source>No update available</source>
         <translation>Обновлений нет</translation>
@@ -1165,6 +1175,26 @@
         <translation>Адрес сервера сохранён.</translation>
     </message>
     <message>
+        <location filename="../pages/SettingsPage.qml" line="94"/>
+        <source>Local home server URL (optional)</source>
+        <translation>Локальный адрес домашнего сервера (необязательно)</translation>
+    </message>
+    <message>
+        <location filename="../pages/SettingsPage.qml" line="107"/>
+        <source>Enter a valid HTTP or HTTPS local URL, or leave blank.</source>
+        <translation>Введите корректный HTTP- или HTTPS-адрес локального сервера или оставьте пустым.</translation>
+    </message>
+    <message>
+        <location filename="../pages/SettingsPage.qml" line="113"/>
+        <source>Connected via local server</source>
+        <translation>Подключено через локальный сервер</translation>
+    </message>
+    <message>
+        <location filename="../pages/SettingsPage.qml" line="113"/>
+        <source>Using primary server</source>
+        <translation>Используется основной сервер</translation>
+    </message>
+    <message>
         <location filename="../pages/SettingsPage.qml" line="102"/>
         <source>Enrollment</source>
         <translation>Регистрация</translation>
@@ -1212,6 +1242,11 @@ ID устройства: %2
         <location filename="../pages/SettingsPage.qml" line="131"/>
         <source>Checking updates…</source>
         <translation>Проверка обновлений…</translation>
+    </message>
+    <message>
+        <location filename="../pages/SettingsPage.qml" line="161"/>
+        <source>Downloading update (%1%)…</source>
+        <translation>Загрузка обновления (%1%)…</translation>
     </message>
     <message>
         <location filename="../pages/SettingsPage.qml" line="131"/>

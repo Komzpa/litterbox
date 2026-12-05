@@ -275,7 +275,7 @@ Each requirement is **decided** or **open** and names its source.
   entry point limits the request rate per device (the authenticated token's
   device; per client address only for requests without a valid token). Per
   client address the limit applies only to requests without a valid token: enrollment and OAuth callback stay at 60 requests per minute (owner accepted 2026-09-28); authenticated sync is bulk-limited at the public proxy (6000 requests per minute per client address, fix 2026-10-29 for sync slowness at the owner's VPS). Per device it is a token bucket (owner 2026-10-29: «на гигабите вжух и за полсекунды всё засинкало»): burst 5,000 requests, refilled at 500 per second. An enrolled device syncing 5,000 requests back-to-back on a LAN is never refused (oracle: `TestDeviceBucketAllowsReconnectBurstAndKeepsSustainedCeiling`); a runaway loop beyond 30,000 per minute gets 429 with `Retry-After: 1`, and the client waits one second before retrying. The public reverse proxy's own limit (docs/DEPLOYMENT.md) is separate and applies to remote drains.
-- **R42 Android server configuration** (decided, owner 2026-10-02; the v6 build always showed "Offline · changes saved on this device" because Android has no LB_SERVER and the app defaulted to its own localhost with no way to change it). The installed Android build reaches its configured server with no environment variables: the server base URL resolves test profile > LB_SERVER env > saved `server_url` > compiled LB_DEFAULT_SERVER_URL default, and the compiled default is never 127.0.0.1. Per R17 the repository default stays empty; each release build passes its real URL with -DLB_DEFAULT_SERVER_URL=<url>. The enrollment screen shows an editable Server field prefilled with the current URL; enrolling saves the server URL and the device token to QSettings and takes the app online without a restart or hand-copied token. No clause above contradicts this. Oracle: the Qt serverurl precedence test plus the enrollment QML test; install the signed release APK with no LB_SERVER set and enroll it against a disposable server.
+- **R42 Android server configuration** (decided, owner 2026-10-02; the v6 build always showed "Offline · changes saved on this device" because Android has no LB_SERVER and the app defaulted to its own localhost with no way to change it). The installed Android build reaches its configured server with no environment variables: the server base URL resolves test profile > LB_SERVER env > saved `server_url` > compiled LB_DEFAULT_SERVER_URL default, and the compiled default is never 127.0.0.1. An optional local LAN URL (`local_server_url` / compiled `LB_DEFAULT_LOCAL_SERVER_URL`) stays empty in the public repository (R17); release builds may set it, and the client probes `/v1/version` unauthenticated and routes traffic to the local URL only after verifying its `server_id` against the authenticated `X-Litterbox-Server-Id` identity from the primary server (never leaking tokens to untrusted LAN hosts, and falling back immediately on transport failure). The enrollment screen shows an editable Server field prefilled with the current URL; enrolling saves the server URL and the device token to QSettings and takes the app online without a restart or hand-copied token. No clause above contradicts this. Oracle: the Qt serverurl precedence and api local-routing tests plus the enrollment QML test; install the signed release APK with no LB_SERVER set and enroll it against a disposable server.
 
 ## Project
 
@@ -496,17 +496,20 @@ the final acceptance; until he sees it each item is partial.
 - **R64 Updater checks and predownloads by itself** (decided, Darafei
   2026-10-15 msg 15882 «Make updater predownload apk and not make me check for
   updates manually. Add animations where makes sense»). The Android app checks
-  for updates on start, on resume and periodically while running (at most a
-  few times a day, backoff on failure, no checks while offline). A newer build
-  downloads in the background to app-private storage, is verified against
-  the manifest SHA-256, size, package and strictly newer versionCode, only one
-  pending APK is kept and the same version is not downloaded twice. Then one
-  non-blocking «Update ready · Install» prompt appears; tapping it opens the
-  Android installer directly. This amends R39: the check and download are
-  automatic; installation is still the owner's tap plus Android's own
-  confirmation, never silent. Oracle: tst_androidupdater covers the automatic
-  trigger, predownload, hash mismatch rejection, offline backoff and no
-  second download of the same version.
+  for updates on start, on resume, periodically while running (at most a
+  few times a day, backoff on failure, no checks while offline), and when an
+  authenticated response reports a changed `X-Litterbox-Build`. A newer build
+  downloads in the background to app-private storage using HTTP `Range` /
+  `If-Range` `.part` resumption across interruptions, reuses any already
+  verified APK on disk, is verified against the manifest SHA-256, size,
+  package and strictly newer versionCode, only one pending APK is kept and
+  the same version is not downloaded twice; manual checks also display live
+  download percentage. Then one non-blocking «Update ready · Install» prompt
+  appears; tapping it opens the Android installer directly. This amends R39:
+  the check and download are automatic; installation is still the owner's tap
+  plus Android's own confirmation, never silent. Oracle: tst_androidupdater covers the automatic
+  trigger, build-change wakeup, resumable `.part` recovery, predownload, hash
+  mismatch rejection, offline backoff and no second download of the same version.
 - **R65 Short purposeful animations** (decided, Darafei 2026-10-15 msg
   15882). Bundle expand and collapse, item removal on Archive/Spam/swipe,
   the Undo bar and the offline or update line animate for 150-250 ms. They

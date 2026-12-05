@@ -35,6 +35,23 @@ private slots:
                                      QStringLiteral("http://saved:3"), QStringLiteral("http://compiled:4")),
                  QStringLiteral("http://saved:3"));
     }
+    void localResolutionRespectsProfileAndOverrides() {
+        QCOMPARE(Api::resolveLocalBaseUrl(true, QString(), QString(), true,
+                                          QStringLiteral("http://lan-saved:1"), QStringLiteral("http://lan-def:2")),
+                 QString());
+        QCOMPARE(Api::resolveLocalBaseUrl(false, QStringLiteral("https://env:1"), QString(), false,
+                                          QString(), QStringLiteral("http://lan-def:2")),
+                 QString());
+        QCOMPARE(Api::resolveLocalBaseUrl(false, QStringLiteral("https://env:1"), QStringLiteral("http://lan-env:3"),
+                                          false, QString(), QStringLiteral("http://lan-def:2")),
+                 QStringLiteral("http://lan-env:3"));
+        QCOMPARE(Api::resolveLocalBaseUrl(false, QString(), QString(), true,
+                                          QString(), QStringLiteral("http://lan-def:2")),
+                 QString());
+        QCOMPARE(Api::resolveLocalBaseUrl(false, QString(), QString(), false,
+                                          QString(), QStringLiteral("http://lan-def:2")),
+                 QStringLiteral("http://lan-def:2"));
+    }
 };
 QTEST_MAIN(ServerUrlTest)
 #include "tst_serverurl.moc"

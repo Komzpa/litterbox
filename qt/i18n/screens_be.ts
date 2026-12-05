@@ -202,6 +202,11 @@
         <translation>спампоўванне абнаўлення не ўдалося (HTTP %1)</translation>
     </message>
     <message>
+        <location filename="../src/androidupdater.cpp" line="470"/>
+        <source>invalid partial update response</source>
+        <translation>няправільны частковы адказ абнаўлення</translation>
+    </message>
+    <message>
         <location filename="../src/androidupdater.cpp" line="462"/>
         <source>update checksum verification failed</source>
         <translation>праверка кантрольнай сумы абнаўлення не ўдалася</translation>
@@ -711,6 +716,11 @@
         <translation>Праверка абнаўленняў…</translation>
     </message>
     <message>
+        <location filename="../qml/InboxView.qml" line="1202"/>
+        <source>Downloading update (%1%)…</source>
+        <translation>Спампоўванне абнаўлення (%1%)…</translation>
+    </message>
+    <message>
         <location filename="../qml/InboxView.qml" line="1019"/>
         <source>No update available</source>
         <translation>Абнаўленняў няма</translation>
@@ -1165,6 +1175,26 @@
         <translation>Адрас сервера захаваны.</translation>
     </message>
     <message>
+        <location filename="../pages/SettingsPage.qml" line="94"/>
+        <source>Local home server URL (optional)</source>
+        <translation>Лакальны адрас хатняга сервера (неабавязкова)</translation>
+    </message>
+    <message>
+        <location filename="../pages/SettingsPage.qml" line="107"/>
+        <source>Enter a valid HTTP or HTTPS local URL, or leave blank.</source>
+        <translation>Увядзіце правільны лакальны адрас HTTP або HTTPS ці пакіньце пустым.</translation>
+    </message>
+    <message>
+        <location filename="../pages/SettingsPage.qml" line="113"/>
+        <source>Connected via local server</source>
+        <translation>Падлучана праз лакальны сервер</translation>
+    </message>
+    <message>
+        <location filename="../pages/SettingsPage.qml" line="113"/>
+        <source>Using primary server</source>
+        <translation>Выкарыстоўваецца асноўны сервер</translation>
+    </message>
+    <message>
         <location filename="../pages/SettingsPage.qml" line="102"/>
         <source>Enrollment</source>
         <translation>Рэгістрацыя</translation>
@@ -1212,6 +1242,11 @@ ID прылады: %2
         <location filename="../pages/SettingsPage.qml" line="131"/>
         <source>Checking updates…</source>
         <translation>Праверка абнаўленняў…</translation>
+    </message>
+    <message>
+        <location filename="../pages/SettingsPage.qml" line="161"/>
+        <source>Downloading update (%1%)…</source>
+        <translation>Спампоўванне абнаўлення (%1%)…</translation>
     </message>
     <message>
         <location filename="../pages/SettingsPage.qml" line="131"/>

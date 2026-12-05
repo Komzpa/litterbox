@@ -16,6 +16,10 @@ Kirigami.ScrollablePage {
     property string saveStatus: ""
     readonly property bool enrolled: !!(api && api.token)
     readonly property bool serverUrlValid: /^https?:\/\/[a-z0-9.-]+(?::[0-9]+)?(?:[/?#][^\s]*)?$/i.test(serverField.text.trim())
+    readonly property bool localServerUrlValid: {
+        const value = localServerField.text.trim()
+        return value === "" || /^https?:\/\/[a-z0-9.-]+(?::[0-9]+)?(?:[/?#][^\s]*)?$/i.test(value)
+    }
     readonly property color ink: "#263b3a"
     readonly property color mutedInk: "#586d70"
     readonly property color surface: "#ffffff"
@@ -87,13 +91,40 @@ Kirigami.ScrollablePage {
             wrapMode: Text.Wrap
             Layout.fillWidth: true
         }
+        QQC2.Label { text: qsTr("Local home server URL (optional)"); color: root.ink }
+        QQC2.TextField {
+            id: localServerField
+            objectName: "settingsLocalServerField"
+            text: root.api && root.api.localBaseUrl !== undefined ? root.api.localBaseUrl : ""
+            placeholderText: "http://192.168.x.x:8081"
+            Layout.fillWidth: true
+            implicitHeight: 54
+            color: root.ink
+            inputMethodHints: Qt.ImhUrlCharactersOnly | Qt.ImhNoPredictiveText
+            background: Rectangle { radius: 4; color: root.surface; border.color: "#879b99" }
+        }
+        QQC2.Label {
+            visible: !root.localServerUrlValid
+            text: qsTr("Enter a valid HTTP or HTTPS local URL, or leave blank.")
+            color: "#b3261e"
+            wrapMode: Text.Wrap
+            Layout.fillWidth: true
+        }
+        QQC2.Label {
+            visible: !!(root.api && root.api.localBaseUrl)
+            text: root.api && root.api.usingLocal ? qsTr("Connected via local server") : qsTr("Using primary server")
+            color: root.api && root.api.usingLocal ? root.accent : root.mutedInk
+            Layout.fillWidth: true
+        }
         MailActionButton {
             objectName: "saveServerButton"
             text: qsTr("Save server URL")
-            enabled: root.serverUrlValid
+            enabled: root.serverUrlValid && root.localServerUrlValid
             Layout.fillWidth: true
             onClicked: {
                 root.api.baseUrl = serverField.text.trim()
+                if (root.api && root.api.localBaseUrl !== undefined)
+                    root.api.localBaseUrl = localServerField.text.trim()
                 root.saveStatus = qsTr("Server URL saved.")
                 root.reloadAccounts()
             }
@@ -128,7 +159,11 @@ Kirigami.ScrollablePage {
         }
         MailActionButton {
             objectName: "settingsCheckUpdates"
-            text: root.updater && root.updater.busy ? qsTr("Checking updates…") : qsTr("Check updates")
+            text: root.updater && root.updater.busy
+                ? (root.updater.downloadPercent >= 0
+                    ? qsTr("Downloading update (%1%)…").arg(root.updater.downloadPercent)
+                    : qsTr("Checking updates…"))
+                : qsTr("Check updates")
             enabled: !!root.updater && root.updater.supported && !root.updater.busy
             Layout.fillWidth: true
             Layout.topMargin: 12

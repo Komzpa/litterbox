@@ -263,6 +263,85 @@ private slots:
         QVERIFY2(engine.evaluate("Array.isArray(lastResponse.body)").toBool(), "empty list must still be a JS Array");
         QCOMPARE(engine.evaluate("lastResponse.body.length").toInt(), 0);
     }
+    void localRoutingSwitchesOnlyOnMatchingServerId() {
+        QList<QByteArray> primaryRequests, localRequests, rogueRequests;
+        auto attach = [](QTcpServer &srv, QList<QByteArray> &log, const QByteArray &serverId,
+                         const QByteArray &build, bool includeBodyServerId) {
+            QObject::connect(&srv, &QTcpServer::newConnection, &srv, [&srv, &log, serverId, build, includeBodyServerId] {
+                auto *socket = srv.nextPendingConnection();
+                auto *buffer = new QByteArray;
+                QObject::connect(socket, &QTcpSocket::readyRead, socket, [socket, buffer, &log, serverId, build, includeBodyServerId] {
+                    buffer->append(socket->readAll());
+                    if (!buffer->contains("\r\n\r\n")) return;
+                    log.append(*buffer);
+                    const QByteArray first = buffer->left(buffer->indexOf("\r\n"));
+                    const bool isVersion = first.contains("/v1/version ");
+                    const QByteArray payload = isVersion
+                        ? (includeBodyServerId
+                            ? "{\"api\":1,\"min_client_api\":1,\"server_build\":\"" + build + "\",\"server_id\":\"" + serverId + "\"}"
+                            : "{\"api\":1,\"min_client_api\":1,\"server_build\":\"" + build + "\"}")
+                        : "{\"now\":[]}";
+                    socket->write("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nX-Litterbox-Build: " + build
+                        + (isVersion || serverId.isEmpty() ? QByteArray() : "\r\nX-Litterbox-Server-Id: " + serverId)
+                        + "\r\nContent-Length: " + QByteArray::number(payload.size())
+                        + "\r\nConnection: close\r\n\r\n" + payload);
+                    socket->disconnectFromHost();
+                    delete buffer;
+                });
+            });
+        };
+        QTcpServer primary, localSrv, rogue;
+        QVERIFY(primary.listen(QHostAddress::LocalHost, 0));
+        QVERIFY(localSrv.listen(QHostAddress::LocalHost, 0));
+        QVERIFY(rogue.listen(QHostAddress::LocalHost, 0));
+        const QByteArray realId("deadbeef12345678");
+        attach(primary, primaryRequests, realId, "build-v1", false);
+        attach(localSrv, localRequests, realId, "build-v1", true);
+        attach(rogue, rogueRequests, "wrong-server-id", "build-v1", true);
+
+        Api api;
+        QSignalSpy buildSpy(&api, &Api::serverBuildChanged);
+        QSignalSpy activeSpy(&api, &Api::activeBaseUrlChanged);
+        api.setBaseUrl(QStringLiteral("http://127.0.0.1:%1").arg(primary.serverPort()));
+        api.setToken(QStringLiteral("super-secret-bearer"));
+        api.setLocalBaseUrl(QStringLiteral("http://127.0.0.1:%1").arg(rogue.serverPort()));
+
+        // Rogue server must never switch activeBaseUrl or ever receive Bearer token.
+        QSignalSpy cardsSpy(&api, &Api::requestFinished);
+        api.get(QStringLiteral("/v1/cards"));
+        QTRY_COMPARE(cardsSpy.size(), 1);
+        QCOMPARE(buildSpy.size(), 1);
+        QCOMPARE(buildSpy.first().first().toString(), QStringLiteral("build-v1"));
+        QCOMPARE(api.expectedServerId(), QString::fromLatin1(realId));
+        QTRY_VERIFY(!rogueRequests.isEmpty());
+        QTest::qWait(50);
+        QCOMPARE(api.usingLocal(), false);
+        for (const QByteArray &req : rogueRequests)
+            QVERIFY2(!req.contains("Authorization:"), "Rogue LAN server must never receive Bearer token");
+
+        // Now configure verified matching local server: must probe unauthenticated and switch activeBaseUrl.
+        api.setLocalBaseUrl(QStringLiteral("http://127.0.0.1:%1").arg(localSrv.serverPort()));
+        QTRY_COMPARE(api.usingLocal(), true);
+        QVERIFY(!activeSpy.isEmpty());
+        QVERIFY(!localRequests.constFirst().contains("Authorization:"));
+
+        // Subsequent API calls route directly to local server.
+        const qsizetype beforePrimary = primaryRequests.size();
+        const qsizetype beforeLocal = localRequests.size();
+        api.get(QStringLiteral("/v1/cards"));
+        QTRY_COMPARE(cardsSpy.size(), 2);
+        QCOMPARE(primaryRequests.size(), beforePrimary);
+        QCOMPARE(localRequests.size(), beforeLocal + 1);
+        QVERIFY(localRequests.constLast().contains("Authorization: Bearer super-secret-bearer"));
+
+        // Transport failure on LAN immediately falls back to primary without losing future calls.
+        localSrv.close();
+        QSignalSpy failSpy(&api, &Api::requestFailed);
+        api.get(QStringLiteral("/v1/cards"));
+        QTRY_COMPARE(failSpy.size(), 1);
+        QCOMPARE(api.usingLocal(), false);
+        QCOMPARE(api.activeBaseUrl(), api.baseUrl());
+    }
 };
 QTEST_MAIN(ApiTest)
 #include "tst_api.moc"

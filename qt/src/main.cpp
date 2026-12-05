@@ -345,18 +345,28 @@ int main(int argc, char *argv[])
     // LB_DEFAULT_SERVER_URL default. Android has no LB_SERVER, so the
     // compiled default is what the phone uses until enrollment saves one.
     const QString compiledDefaultServerUrl = QStringLiteral(LB_DEFAULT_SERVER_URL);
+    const QString compiledDefaultLocalServerUrl = QStringLiteral(LB_DEFAULT_LOCAL_SERVER_URL);
+    const QString envServerUrl = qEnvironmentVariable("LB_SERVER");
+    const QString envLocalServerUrl = qEnvironmentVariable("LB_LOCAL_SERVER");
     api.setBaseUrl(Api::resolveBaseUrl(profileMode, testServerUrl,
-        qEnvironmentVariable("LB_SERVER"),
-        settings->value(QStringLiteral("server_url")).toString(), compiledDefaultServerUrl));
+        envServerUrl, settings->value(QStringLiteral("server_url")).toString(), compiledDefaultServerUrl));
+    api.setExpectedServerId(settings->value(QStringLiteral("server_id")).toString());
+    api.setLocalBaseUrl(Api::resolveLocalBaseUrl(profileMode, envServerUrl, envLocalServerUrl,
+        settings->contains(QStringLiteral("local_server_url")),
+        settings->value(QStringLiteral("local_server_url")).toString(), compiledDefaultLocalServerUrl));
     api.setToken(profileMode ? testToken : qEnvironmentVariable("LB_TOKEN", settings->value(QStringLiteral("token")).toString()));
     QObject::connect(&api, &Api::tokenChanged, &app, [&] { settings->setValue(QStringLiteral("token"), api.token()); });
     QObject::connect(&api, &Api::baseUrlChanged, &app, [&] { settings->setValue(QStringLiteral("server_url"), api.baseUrl()); });
+    QObject::connect(&api, &Api::localBaseUrlChanged, &app, [&] { settings->setValue(QStringLiteral("local_server_url"), api.localBaseUrl()); });
+    QObject::connect(&api, &Api::serverIdChanged, &app, [&] { settings->setValue(QStringLiteral("server_id"), api.expectedServerId()); });
     A2aStream a2aStream(&api);
     AndroidUpdater updater;
-    updater.setBaseUrl(api.baseUrl());
+    updater.setBaseUrl(api.activeBaseUrl());
     updater.setToken(api.token());
     updater.setPackageId(QStringLiteral("org.qtproject.example.litterbox_qt"));
-    QObject::connect(&api, &Api::baseUrlChanged, &updater, [&] { updater.setBaseUrl(api.baseUrl()); });
+    QObject::connect(&api, &Api::activeBaseUrlChanged, &updater, [&] { updater.setBaseUrl(api.activeBaseUrl()); });
+    QObject::connect(&api, &Api::serverBuildChanged, &updater, &AndroidUpdater::notifyServerBuildChanged);
+    QObject::connect(&updater, &AndroidUpdater::transportFailed, &api, &Api::fallbackToPrimary);
     QObject::connect(&api, &Api::tokenChanged, &updater, [&] { updater.setToken(api.token()); });
     updater.readInstalledVersionCode();
 
@@ -486,6 +496,22 @@ int main(int argc, char *argv[])
                 store.applyRemoteSenderPhoto(senderPhotoRequests.take(id), data, contentType);
             }
         });
+    if (!captureMode && !profileMode) {
+        QTimer::singleShot(250, &api, &Api::probeLocalServer);
+        QObject::connect(&store, &CardStore::onlineChanged, &api, [&] {
+            if (store.online()) api.probeLocalServer();
+        });
+        QObject::connect(&app, &QGuiApplication::applicationStateChanged, &api, [&](Qt::ApplicationState state) {
+            if (state == Qt::ApplicationActive) api.probeLocalServer();
+        });
+        auto *localProbeTimer = new QTimer(&api);
+        QObject::connect(localProbeTimer, &QTimer::timeout, &api, [&] {
+            if (!api.usingLocal() && !api.localBaseUrl().isEmpty() && !api.expectedServerId().isEmpty())
+                api.probeLocalServer();
+        });
+        localProbeTimer->start(120000);
+    }
+
     QTimer reconnect;
     reconnect.setSingleShot(true);
     int retrySeconds = 1, streamId = -1;
@@ -525,6 +551,17 @@ int main(int argc, char *argv[])
         store.reportOffline(error);
         reconnect.start(retrySeconds * 1000);
         retrySeconds = qMin(retrySeconds * 2, 10);
+    });
+    QObject::connect(&api, &Api::activeBaseUrlChanged, &app, [&] {
+        if (api.token().isEmpty()) return;
+        if (streamId != -1) {
+            api.closeStream(streamId);
+            streamId = -1;
+        }
+        cardEvent = false;
+        reconnect.stop();
+        retrySeconds = 1;
+        openStream();
     });
     QObject::connect(&app, &QGuiApplication::applicationStateChanged, &app, [&](Qt::ApplicationState state) {
         if (state != Qt::ApplicationActive || api.token().isEmpty()) return;

@@ -16,6 +16,7 @@ CrashUploader::CrashUploader(Api &api, QObject *parent) : QObject(parent), m_api
 {
     connect(&api, &Api::tokenChanged, this, &CrashUploader::start);
     connect(&api, &Api::baseUrlChanged, this, &CrashUploader::start);
+    connect(&api, &Api::activeBaseUrlChanged, this, &CrashUploader::start);
     connect(&api, &Api::requestFinished, this, [this](int id, const QJsonValue &data, int status) {
         complete(id, status, data.toObject().value(QStringLiteral("ack")).toString());
     });

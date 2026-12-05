@@ -13,7 +13,7 @@ A2aStream::A2aStream(Api *api, QObject *parent)
 {
     m_reconnect.setSingleShot(true);
     connect(&m_reconnect, &QTimer::timeout, this, &A2aStream::open);
-    connect(api, &Api::baseUrlChanged, this, &A2aStream::reset);
+    connect(api, &Api::activeBaseUrlChanged, this, &A2aStream::reset);
     connect(api, &Api::tokenChanged, this, &A2aStream::reset);
     m_reconnect.start(0);
 }
@@ -62,7 +62,7 @@ void A2aStream::reset()
 void A2aStream::open()
 {
     if (!m_running || m_reply || m_api->token().isEmpty()) return;
-    QString base = m_api->baseUrl();
+    QString base = m_api->activeBaseUrl();
     while (base.endsWith(QLatin1Char('/'))) base.chop(1);
     const QUrl url(base + QStringLiteral("/v1/a2a/events"));
     if ((url.scheme() != QStringLiteral("https") && url.scheme() != QStringLiteral("http")) || url.host().isEmpty()) return;

@@ -23,6 +23,10 @@ class Api : public QObject
 {
     Q_OBJECT
     Q_PROPERTY(QString baseUrl READ baseUrl WRITE setBaseUrl NOTIFY baseUrlChanged)
+    Q_PROPERTY(QString localBaseUrl READ localBaseUrl WRITE setLocalBaseUrl NOTIFY localBaseUrlChanged)
+    Q_PROPERTY(QString activeBaseUrl READ activeBaseUrl NOTIFY activeBaseUrlChanged)
+    Q_PROPERTY(bool usingLocal READ usingLocal NOTIFY activeBaseUrlChanged)
+    Q_PROPERTY(QString serverBuild READ serverBuild NOTIFY serverBuildChanged)
     Q_PROPERTY(QString token READ token WRITE setToken NOTIFY tokenChanged)
     Q_PROPERTY(int clientApi READ clientApi CONSTANT)
 public:
@@ -31,6 +35,13 @@ public:
 
     QString baseUrl() const;
     void setBaseUrl(const QString &url);
+    QString localBaseUrl() const;
+    void setLocalBaseUrl(const QString &url);
+    QString activeBaseUrl() const;
+    bool usingLocal() const { return m_usingLocal; }
+    QString serverBuild() const { return m_serverBuild; }
+    QString expectedServerId() const { return m_expectedServerId; }
+    void setExpectedServerId(const QString &id);
     QString token() const;
     void setToken(const QString &token);
     int clientApi() const { return 1; }
@@ -40,6 +51,14 @@ public:
     static QString resolveBaseUrl(bool testProfileMode, const QString &testServerUrl,
                                   const QString &envUrl, const QString &settingsUrl,
                                   const QString &compiledDefault);
+    static QString resolveLocalBaseUrl(bool testProfileMode, const QString &envUrl,
+                                       const QString &envLocalUrl, bool hasSettingsLocal,
+                                       const QString &settingsLocalUrl,
+                                       const QString &compiledLocalDefault);
+
+    Q_INVOKABLE void probeLocalServer();
+    Q_INVOKABLE void fallbackToPrimary();
+    Q_INVOKABLE void closeStream(int requestId);
 
     Q_INVOKABLE int get(const QString &path, const QJSValue &callback = QJSValue());
     Q_INVOKABLE int post(const QString &path, const QJsonObject &body = QJsonObject(),
@@ -56,6 +75,10 @@ public:
 
 signals:
     void baseUrlChanged();
+    void localBaseUrlChanged();
+    void activeBaseUrlChanged();
+    void serverBuildChanged(const QString &build);
+    void serverIdChanged(const QString &serverId);
     void tokenChanged();
     void requestFinished(int requestId, const QJsonValue &data, int statusCode);
     void requestFailed(int requestId, int statusCode, const QString &error, const QJsonValue &data = QJsonValue());
@@ -67,12 +90,19 @@ signals:
 
 private:
     QNetworkRequest buildRequest(const QString &path) const;
-    void trackJsonReply(int id, QNetworkReply *reply);
-    void trackBytesReply(int id, QNetworkReply *reply);
-    void trackStreamReply(int id, QNetworkReply *reply);
+    void inspectResponseHeaders(QNetworkReply *reply, bool usedLocal, int status);
+    void abortProbe();
+    void trackJsonReply(int id, QNetworkReply *reply, bool usedLocal);
+    void trackBytesReply(int id, QNetworkReply *reply, bool usedLocal);
+    void trackStreamReply(int id, QNetworkReply *reply, bool usedLocal);
 
     QNetworkAccessManager *m_nam;
     QString m_baseUrl;
+    QString m_localBaseUrl;
+    QString m_expectedServerId;
+    QString m_serverBuild;
+    bool m_usingLocal = false;
+    QPointer<QNetworkReply> m_probeReply;
     QString m_token;
     int m_nextId = 1;
     QJSEngine *m_engine = nullptr;

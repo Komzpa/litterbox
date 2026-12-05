@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"sync"
 	"syscall"
 	"time"
 
@@ -63,7 +64,13 @@ func main() {
 	mux := http.NewServeMux()
 	httpapi.RegisterPublicPages(mux)
 	mux.HandleFunc("GET /healthz", httpapi.Healthz)
-	mux.HandleFunc("GET /v1/version", httpapi.Version(buildSHA, minClientAPI))
+	var serverIDFn func(context.Context) string
+	mux.HandleFunc("GET /v1/version", httpapi.VersionWithServerID(buildSHA, minClientAPI, func(ctx context.Context) string {
+		if serverIDFn == nil {
+			return ""
+		}
+		return serverIDFn(ctx)
+	}))
 	var protected http.Handler = mux
 	var ingestHandler *ingest.Handler
 	if databaseURL != "" {
@@ -73,7 +80,41 @@ func main() {
 			log.Fatal(err)
 		}
 		defer pg.Close()
+		var serverIDMu sync.Mutex
+		var cachedServerID string
+		serverIDFn = func(ctx context.Context) string {
+			serverIDMu.Lock()
+			if cachedServerID != "" {
+				id := cachedServerID
+				serverIDMu.Unlock()
+				return id
+			}
+			serverIDMu.Unlock()
+			var tenantID string
+			if err := pg.QueryRow(ctx, "SELECT id::text FROM litterbox_worker_tenants() LIMIT 1").Scan(&tenantID); err != nil || tenantID == "" {
+				return ""
+			}
+			tx, err := pg.Begin(ctx)
+			if err != nil {
+				return ""
+			}
+			defer tx.Rollback(ctx)
+			if _, err := tx.Exec(ctx, "SELECT set_config('litterbox.tenant_id', $1, true)", tenantID); err != nil {
+				return ""
+			}
+			var epoch int64
+			if err := tx.QueryRow(ctx, "SELECT EXTRACT(EPOCH FROM created_at)::bigint FROM tenants WHERE id = $1::uuid", tenantID).Scan(&epoch); err != nil {
+				return ""
+			}
+			_ = tx.Commit(ctx)
+			id := httpapi.ComputeServerID(tenantID, epoch)
+			serverIDMu.Lock()
+			cachedServerID = id
+			serverIDMu.Unlock()
+			return id
+		}
 		authHandler := auth.NewHandler(auth.NewPostgresStore(pg), devTenantID)
+		authHandler.ServerID = serverIDFn
 		authHandler.Register(mux)
 		protected = authHandler.Middleware(mux)
 		diagnostics.Register(mux, diagnostics.PostgresStore{DB: pg})

@@ -167,3 +167,55 @@ func TestAndroidUpdateRejectsOversizedRelease(t *testing.T) {
 		t.Fatalf("status = %d, want %d", response.Code, http.StatusServiceUnavailable)
 	}
 }
+
+func TestAndroidUpdateAPKRangeResume(t *testing.T) {
+	artifact := []byte("0123456789abcdefghijklmnopqrstuvwxyz")
+	path := filepath.Join(t.TempDir(), "release.apk")
+	if err := os.WriteFile(path, artifact, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	digest := sha256.Sum256(artifact)
+	etag := `"` + hex.EncodeToString(digest[:]) + `"`
+	_, download := AndroidUpdateHandlers(path, "2.4.1", "org.example.litterbox")
+
+	// Initial partial range request.
+	req1 := httptest.NewRequest(http.MethodGet, AndroidUpdateAPKPath, nil)
+	req1.Header.Set("Range", "bytes=0-9")
+	res1 := httptest.NewRecorder()
+	download.ServeHTTP(res1, req1)
+	if res1.Code != http.StatusPartialContent {
+		t.Fatalf("first range status=%d want=206", res1.Code)
+	}
+	if got := res1.Header().Get("Accept-Ranges"); got != "bytes" {
+		t.Fatalf("Accept-Ranges=%q want=bytes", got)
+	}
+	if got := res1.Header().Get("ETag"); got != etag {
+		t.Fatalf("ETag=%q want=%q", got, etag)
+	}
+	if res1.Body.String() != "0123456789" {
+		t.Fatalf("first range body=%q", res1.Body.String())
+	}
+
+	// Matching If-Range resumes remaining tail as 206.
+	req2 := httptest.NewRequest(http.MethodGet, AndroidUpdateAPKPath, nil)
+	req2.Header.Set("Range", "bytes=10-")
+	req2.Header.Set("If-Range", etag)
+	res2 := httptest.NewRecorder()
+	download.ServeHTTP(res2, req2)
+	if res2.Code != http.StatusPartialContent {
+		t.Fatalf("resume range status=%d want=206", res2.Code)
+	}
+	if got := res1.Body.String() + res2.Body.String(); got != string(artifact) {
+		t.Fatalf("reassembled=%q want=%q", got, string(artifact))
+	}
+
+	// Mismatched If-Range restarts with 200 full body.
+	req3 := httptest.NewRequest(http.MethodGet, AndroidUpdateAPKPath, nil)
+	req3.Header.Set("Range", "bytes=10-")
+	req3.Header.Set("If-Range", `"deadbeef"`)
+	res3 := httptest.NewRecorder()
+	download.ServeHTTP(res3, req3)
+	if res3.Code != http.StatusOK || res3.Body.String() != string(artifact) {
+		t.Fatalf("mismatched If-Range status=%d body=%q", res3.Code, res3.Body.String())
+	}
+}

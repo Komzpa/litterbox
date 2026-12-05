@@ -402,6 +402,132 @@ private slots:
         QVERIFY(updater.readyVersion().isEmpty());
         QVERIFY(!QFileInfo::exists(downloadedPath(QStringLiteral("6"))));
     }
+
+    void resumableDownloadRecoversAcrossInterruptionAndReusesVerifiedApk()
+    {
+        QTcpServer server;
+        QVERIFY(server.listen(QHostAddress::LocalHost, 0));
+        const QByteArray fullApk = QByteArray("APKHEADER-0123456789-").repeated(128);
+        const QByteArray digest = QCryptographicHash::hash(fullApk, QCryptographicHash::Sha256).toHex();
+        const QByteArray manifestJson = manifest(QStringLiteral("7"), QString::fromLatin1(kPackageId),
+                                                 QString::fromLatin1(digest), QStringLiteral("/v1/android/update.apk"));
+        int apkAttempts = 0;
+        QList<QByteArray> seenRanges;
+        connect(&server, &QTcpServer::newConnection, &server, [&] {
+            while (QTcpSocket *socket = server.nextPendingConnection()) {
+                auto *buf = new QByteArray;
+                connect(socket, &QTcpSocket::readyRead, socket, [&, socket, buf] {
+                    buf->append(socket->readAll());
+                    const qsizetype end = buf->indexOf("\r\n\r\n");
+                    if (end < 0) return;
+                    const QByteArray req = buf->left(end);
+                    const QByteArray first = req.split('\n').value(0);
+                    if (first.contains("/v1/android/update ")) {
+                        socket->write("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: "
+                            + QByteArray::number(manifestJson.size()) + "\r\nConnection: close\r\n\r\n" + manifestJson);
+                        socket->disconnectFromHost();
+                        return;
+                    }
+                    ++apkAttempts;
+                    const qsizetype rangePos = req.indexOf("Range: bytes=");
+                    if (apkAttempts == 1 && rangePos < 0) {
+                        // Cut TCP mid-transfer after sending half the body.
+                        const qsizetype half = fullApk.size() / 2;
+                        socket->write("HTTP/1.1 200 OK\r\nContent-Type: application/vnd.android.package-archive\r\nContent-Length: "
+                            + QByteArray::number(fullApk.size()) + "\r\nConnection: close\r\n\r\n" + fullApk.left(half));
+                        socket->flush();
+                        socket->abort();
+                        return;
+                    }
+                    qint64 offset = 0;
+                    if (rangePos >= 0) {
+                        const qsizetype lineEnd = req.indexOf('\r', rangePos);
+                        const QByteArray rangeHeader = req.mid(rangePos, lineEnd - rangePos);
+                        seenRanges.append(rangeHeader);
+                        const QByteArray numPart = req.mid(rangePos + 13, req.indexOf('-', rangePos + 13) - (rangePos + 13));
+                        offset = numPart.toLongLong();
+                    }
+                    const QByteArray tail = fullApk.mid(offset);
+                    socket->write("HTTP/1.1 206 Partial Content\r\nContent-Type: application/vnd.android.package-archive\r\nContent-Range: bytes "
+                        + QByteArray::number(offset) + "-" + QByteArray::number(fullApk.size() - 1) + "/"
+                        + QByteArray::number(fullApk.size()) + "\r\nContent-Length: " + QByteArray::number(tail.size())
+                        + "\r\nConnection: close\r\n\r\n" + tail);
+                    socket->disconnectFromHost();
+                });
+                connect(socket, &QTcpSocket::disconnected, socket, [socket, buf] {
+                    delete buf;
+                    socket->deleteLater();
+                });
+            }
+        });
+
+        const QString baseUrl = QStringLiteral("http://127.0.0.1:%1").arg(server.serverPort());
+        QFile::remove(downloadedPath(QStringLiteral("7")));
+        {
+            AndroidUpdater firstRun;
+            firstRun.setBaseUrl(baseUrl);
+            firstRun.setToken(QString::fromLatin1(kToken));
+            firstRun.setPackageId(QString::fromLatin1(kPackageId));
+            firstRun.setInstalledVersionCode(3);
+            QSignalSpy errors(&firstRun, &AndroidUpdater::errorOccurred);
+            QSignalSpy ready(&firstRun, &AndroidUpdater::updateReady);
+            QSignalSpy progress(&firstRun, &AndroidUpdater::progressChanged);
+
+            // First attempt fails halfway through; partial bytes must stay on disk.
+            firstRun.checkForUpdates();
+            QTRY_COMPARE(errors.size(), 1);
+            QCOMPARE(ready.size(), 0);
+            QVERIFY(!progress.isEmpty());
+
+            // Second attempt must send Range and complete via 206.
+            firstRun.checkForUpdates();
+            QTRY_COMPARE(ready.size(), 1);
+            QCOMPARE(ready.constFirst().at(0).toString(), QStringLiteral("7"));
+            QCOMPARE(ready.constFirst().at(1).toString(), QString::fromLatin1(digest));
+            QCOMPARE(seenRanges.size(), 1);
+            QVERIFY(seenRanges.constFirst().startsWith("Range: bytes=" + QByteArray::number(fullApk.size() / 2) + "-"));
+            QCOMPARE(firstRun.downloadPercent(), -1);
+            QFile finalFile(downloadedPath(QStringLiteral("7")));
+            QVERIFY(finalFile.open(QIODevice::ReadOnly));
+            QCOMPARE(finalFile.readAll(), fullApk);
+        }
+
+        // Fresh updater instance (simulating app restart) must reuse the verified file without re-downloading.
+        const int beforeRestartAttempts = apkAttempts;
+        AndroidUpdater restarted;
+        restarted.setBaseUrl(baseUrl);
+        restarted.setToken(QString::fromLatin1(kToken));
+        restarted.setPackageId(QString::fromLatin1(kPackageId));
+        restarted.setInstalledVersionCode(3);
+        QSignalSpy readyAgain(&restarted, &AndroidUpdater::updateReady);
+        restarted.checkForUpdates();
+        QTRY_COMPARE(readyAgain.size(), 1);
+        QCOMPARE(apkAttempts, beforeRestartAttempts);
+        QFile::remove(downloadedPath(QStringLiteral("7")));
+    }
+
+    void serverBuildChangeBypassesCooldownAndChecksImmediately()
+    {
+        UpdateServer server;
+        QVERIFY(server.listen());
+        server.manifestBody = manifest(QStringLiteral("3"), QString::fromLatin1(kPackageId),
+                                       QString(64, QLatin1Char('a')), QStringLiteral("/v1/android/update.apk"));
+
+        AndroidUpdater updater;
+        configure(updater, server);
+        updater.setClockForTesting(1000);
+        updater.notifyServerBuildChanged(QStringLiteral("build-1"));
+        QCOMPARE(server.requests.size(), 0); // Initial build header does not double-trigger startup check.
+
+        QVERIFY(updater.checkAutomatically());
+        QTRY_VERIFY(!updater.busy());
+        QCOMPARE(server.requestCount("/v1/android/update "), 1);
+        QVERIFY(!updater.checkAutomatically()); // Inside 6h cooldown.
+
+        updater.notifyServerBuildChanged(QStringLiteral("build-2"));
+        QTRY_VERIFY(!updater.busy());
+        QCOMPARE(server.requestCount("/v1/android/update "), 2);
+    }
 };
 
 QTEST_GUILESS_MAIN(AndroidUpdaterTest)

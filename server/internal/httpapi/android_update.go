@@ -1,13 +1,14 @@
 package httpapi
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"io"
 	"net/http"
 	"os"
-	"strconv"
+	"time"
 )
 
 const MaxAndroidAPKSize = 256 << 20
@@ -65,8 +66,7 @@ func AndroidUpdateHandlers(filePath, version, packageID string) (manifest, downl
 		w.Header().Set("Content-Type", "application/vnd.android.package-archive")
 		w.Header().Set("Content-Disposition", `attachment; filename="update.apk"`)
 		w.Header().Set("Cache-Control", "no-store")
-		w.Header().Set("Content-Length", strconv.Itoa(len(release.apk)))
-		w.WriteHeader(http.StatusOK)
-		_, _ = w.Write(release.apk)
+		w.Header().Set("ETag", `"`+release.sha256+`"`)
+		http.ServeContent(w, r, "update.apk", time.Time{}, bytes.NewReader(release.apk))
 	})
 }

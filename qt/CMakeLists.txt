@@ -51,8 +51,8 @@ endif()
 target_compile_definitions(litterbox-qt PRIVATE LB_SOURCE_PAGES_DIR="${CMAKE_CURRENT_SOURCE_DIR}/pages")
 set_property(TARGET litterbox-qt PROPERTY QT_ANDROID_PACKAGE_SOURCE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/android")
 if(ANDROID)
-    set_property(TARGET litterbox-qt PROPERTY QT_ANDROID_VERSION_CODE 51)
-    set_property(TARGET litterbox-qt PROPERTY QT_ANDROID_VERSION_NAME "0.1-69")
+    set_property(TARGET litterbox-qt PROPERTY QT_ANDROID_VERSION_CODE 52)
+    set_property(TARGET litterbox-qt PROPERTY QT_ANDROID_VERSION_NAME "0.1-70")
     # Qt's Android TLS plugin loads OpenSSL at runtime; Android does not
     # supply it. Refuse an APK that can enroll over HTTP but never use HTTPS.
     foreach(_lb_openssl_name libcrypto_3.so libssl_3.so)
@@ -76,6 +76,10 @@ endif()
 # release builds pass the real URL with -DLB_DEFAULT_SERVER_URL=<url>.
 set(LB_DEFAULT_SERVER_URL "" CACHE STRING "Compiled-in default Litterbox server URL")
 target_compile_definitions(litterbox-qt PRIVATE LB_DEFAULT_SERVER_URL="${LB_DEFAULT_SERVER_URL}")
+set(LB_DEFAULT_LOCAL_SERVER_URL "" CACHE STRING "Compiled-in optional local LAN Litterbox server URL")
+target_compile_definitions(litterbox-qt PRIVATE LB_DEFAULT_LOCAL_SERVER_URL="${LB_DEFAULT_LOCAL_SERVER_URL}")
+set(LB_DEFAULT_LOCAL_SERVER_URL "" CACHE STRING "Compiled-in optional local LAN Litterbox server URL")
+target_compile_definitions(litterbox-qt PRIVATE LB_DEFAULT_LOCAL_SERVER_URL="${LB_DEFAULT_LOCAL_SERVER_URL}")
 
 # Page content under qt/pages is owned by the QML slice; the shell only loads
 # it when present. Embed the same files as raw resources as well: on Android

@@ -1193,10 +1193,21 @@ ApplicationWindow {
     }
     Connections {
         target: updater
+        ignoreUnknownSignals: true
         // R64: automatic checks are silent; only a manual check shows progress.
         function onBusyChanged() {
             updateResultTimer.stop()
-            window.updateStatus = updater.busy && !updater.automatic ? qsTr("Checking for updates…") : ""
+            if (updater.busy && !updater.automatic) {
+                window.updateStatus = updater.downloadPercent >= 0
+                    ? qsTr("Downloading update (%1%)…").arg(updater.downloadPercent)
+                    : qsTr("Checking for updates…")
+            } else {
+                window.updateStatus = ""
+            }
+        }
+        function onProgressChanged() {
+            if (updater.busy && !updater.automatic && updater.downloadPercent >= 0)
+                window.updateStatus = qsTr("Downloading update (%1%)…").arg(updater.downloadPercent)
         }
         function onNoUpdateAvailable() {
             window.updateStatus = qsTr("No update available")

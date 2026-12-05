@@ -5,11 +5,10 @@
 #include <QString>
 #include <QTimer>
 
-class QCryptographicHash;
+class QFile;
 class QNetworkAccessManager;
 class QNetworkReply;
 class QNetworkRequest;
-class QSaveFile;
 
 // Downloads and verifies the Android release described by the authenticated,
 // same-origin Litterbox update API. The manifest's version is the monotonic
@@ -27,6 +26,9 @@ class AndroidUpdater : public QObject
     Q_PROPERTY(bool online READ online WRITE setOnline NOTIFY onlineChanged)
     Q_PROPERTY(bool automatic READ automatic NOTIFY busyChanged)
     Q_PROPERTY(QString readyVersion READ readyVersion NOTIFY readyVersionChanged)
+    Q_PROPERTY(qint64 downloadedBytes READ downloadedBytes NOTIFY progressChanged)
+    Q_PROPERTY(qint64 totalBytes READ totalBytes NOTIFY progressChanged)
+    Q_PROPERTY(int downloadPercent READ downloadPercent NOTIFY progressChanged)
 public:
     explicit AndroidUpdater(QObject *parent = nullptr);
     ~AndroidUpdater() override;
@@ -45,6 +47,9 @@ public:
     void setOnline(bool online);
     bool automatic() const { return m_busy && m_automaticRun; }
     QString readyVersion() const { return m_readyVersion; }
+    qint64 downloadedBytes() const { return m_downloadedBytes; }
+    qint64 totalBytes() const { return m_totalBytes; }
+    int downloadPercent() const { return m_downloadPercent; }
 
     // R64 schedule: success waits kAutoSuccessIntervalMs; failures back off
     // from kAutoFailureBaseMs doubling up to the success interval.
@@ -59,6 +64,7 @@ public:
     Q_INVOKABLE void checkForUpdates();
     // Start/resume/periodic trigger: silent, rate limited, skipped offline.
     Q_INVOKABLE bool checkAutomatically();
+    Q_INVOKABLE void notifyServerBuildChanged(const QString &build);
     Q_INVOKABLE bool readInstalledVersionCode();
     Q_INVOKABLE void installDownloadedUpdate();
 
@@ -68,6 +74,8 @@ signals:
     void packageIdChanged();
     void installedVersionCodeChanged();
     void busyChanged();
+    void progressChanged();
+    void transportFailed();
     void noUpdateAvailable();
     void updateReady(const QString &version, const QString &sha256);
     void installConsentRequired();
@@ -82,10 +90,13 @@ private:
     void onManifestReadyRead();
     void onManifestFinished();
     void startDownload(const QString &relativePath);
+    bool prepareDownloadFile();
+    void updateProgress(qint64 downloaded, qint64 total);
+    void resetProgress();
     void onDownloadReadyRead();
     void onDownloadFinished();
     void finishWithError(const QString &message);
-    void discardDownload();
+    void discardDownload(bool deletePart = false);
     void discardReady();
     void finishNoUpdate();
     void finishReady();
@@ -96,8 +107,7 @@ private:
     QNetworkAccessManager *m_nam;
     QNetworkReply *m_manifestReply = nullptr;
     QNetworkReply *m_downloadReply = nullptr;
-    QSaveFile *m_downloadFile = nullptr;
-    QCryptographicHash *m_hasher = nullptr;
+    QFile *m_partFile = nullptr;
     QString m_baseUrl;
     QString m_token;
     QString m_packageId;
@@ -105,11 +115,18 @@ private:
     bool m_busy = false;
     QString m_pendingVersion;
     QString m_pendingSha256;
+    QString m_pendingRelativePath;
     QString m_apkPath;
+    QString m_partPath;
+    qint64 m_resumeOffset = 0;
+    bool m_filePrepared = false;
     QByteArray m_manifestBody;
     bool m_manifestTooLarge = false;
     qint64 m_downloadedBytes = 0;
+    qint64 m_totalBytes = 0;
+    int m_downloadPercent = -1;
     QString m_downloadError;
+    QString m_lastServerBuild;
     // Verified APK kept between checks so one version is downloaded once.
     QString m_readyVersion;
     QString m_readySha256;
