@@ -568,6 +568,8 @@ TestCase {
         tryCompare(inbox, "readerOpen", true)
         compare(inbox.mailDetailPage, retainedReader)
         compare(retainedReader.embeddedMode, true)
+        compare(retainedReader.opacity, 1)
+        compare(retainedReader.scale, 1)
         mouseClick(findChild(retainedReader, "backToInbox"))
         tryCompare(inbox, "readerOpen", false)
         tryCompare(retainedReader, "visible", false)
@@ -716,6 +718,79 @@ TestCase {
         compare(store.operations.length, 1, "E must resume after the popup closes")
         compare(store.operations[0].type, "archive")
         compare(store.operations[0].cardId, mailId(8))
+        inbox.close()
+    }
+    function test_retainedReaderKeepsFullOpacityAfterStackViewPop() {
+        store.cached = ({
+            [mailId(8)]: {html: "<p>Hello <b>reader</b></p>"},
+            [mailId(9)]: {html: "<p>Second <b>reader</b></p>"}
+        })
+        const inbox = createTemporaryObject(inboxComponent, this, {
+            store: store, api: api, updater: updater, timeRules: timeRules, width: 1480, height: 900
+        })
+        verify(inbox)
+        inbox.show()
+        inbox.requestActivate()
+        tryCompare(inbox, "active", true)
+        const list = findChild(inbox, "inboxList")
+        const stack = findChild(inbox, "pageStack")
+        const reader = findChild(inbox, "desktopReaderHost")
+        positionRow(list, 8)
+        mouseClick(findChild(list.itemAtIndex(8), "openCard-" + mailId(8)))
+        tryCompare(inbox, "readerOpen", true)
+        const retainedReader = inbox.mailDetailPage
+        verify(retainedReader)
+        tryVerify(function() { return retainedReader.visible && retainedReader.parent === reader })
+        compare(retainedReader.opacity, 1)
+
+        // Narrow -> wide while reader stays open (the display-sleep / resize case).
+        inbox.width = 800
+        tryVerify(function() { return !reader.visible && stack.depth === 2 && stack.currentItem === retainedReader })
+        inbox.width = 1480
+        tryVerify(function() { return reader.visible && stack.depth === 1 && retainedReader.parent === reader })
+        compare(inbox.readerOpen, true)
+        compare(retainedReader.visible, true)
+        compare(retainedReader.opacity, 1)
+        compare(retainedReader.scale, 1)
+        compare(retainedReader.x, 0)
+        compare(retainedReader.y, 0)
+        verify(retainedReader.width >= 520)
+
+        // Narrow -> Back (closeReader) -> wide -> open a second card.
+        inbox.width = 800
+        tryVerify(function() { return !reader.visible && stack.depth === 2 })
+        mouseClick(findChild(retainedReader, "backToInbox"))
+        tryCompare(stack, "depth", 1)
+        inbox.width = 1480
+        tryCompare(reader, "visible", true)
+        list.positionViewAtIndex(9, ListView.Beginning)
+        tryVerify(function() { list.forceLayout(); return list.itemAtIndex(9) !== null })
+        mouseClick(findChild(list.itemAtIndex(9), "openCard-" + mailId(9)))
+        tryCompare(inbox, "selectedCardId", mailId(9))
+        compare(inbox.readerOpen, true)
+        compare(retainedReader.visible, true)
+        compare(retainedReader.opacity, 1)
+        compare(retainedReader.x, 0)
+        compare(retainedReader.y, 0)
+
+        // Narrow -> navigateTo another page -> back to Inbox -> wide -> open card.
+        inbox.width = 800
+        tryVerify(function() { return !reader.visible && stack.depth === 2 })
+        inbox.navigateTo("GmailAccountsPage")
+        tryCompare(stack, "depth", 2)
+        inbox.navigateTo("")
+        tryCompare(stack, "depth", 1)
+        inbox.width = 1480
+        tryCompare(reader, "visible", true)
+        list.positionViewAtIndex(8, ListView.Beginning)
+        tryVerify(function() { list.forceLayout(); return list.itemAtIndex(8) !== null })
+        mouseClick(findChild(list.itemAtIndex(8), "openCard-" + mailId(8)))
+        tryCompare(inbox, "selectedCardId", mailId(8))
+        compare(inbox.readerOpen, true)
+        compare(retainedReader.visible, true)
+        compare(retainedReader.opacity, 1)
+        compare(retainedReader.x, 0)
+        compare(retainedReader.y, 0)
         inbox.close()
     }
 }

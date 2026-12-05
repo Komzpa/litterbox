@@ -122,8 +122,10 @@ ApplicationWindow {
     function navigateTo(name) {
         navigationDrawer.close()
         if (stack.depth > 1) {
+            const hadReaderOnStack = mailDetailPage && mailDetailPage.parent === stack
             if (stack.currentItem === mailDetailPage) readerOpen = false
             stack.pop(null, StackView.Immediate)
+            if (hadReaderOnStack) resetRetainedReaderVisualState()
         }
         if (name) openPage(name)
         else inboxList.forceActiveFocus()
@@ -705,14 +707,25 @@ ApplicationWindow {
         }
         return false
     }
+    function resetRetainedReaderVisualState() {
+        if (!mailDetailPage) return
+        mailDetailPage.opacity = 1
+        mailDetailPage.scale = 1
+        mailDetailPage.x = 0
+        mailDetailPage.y = 0
+    }
     function closeReader() {
         if (!readerOpen && (!mailDetailPage || !mailDetailPage.visible)) return
         saveInboxScroll(selectedCardId)
         readerOpen = false
         // Archive immediately reuses this retained item for its successor;
         // an unfinished pop animation would move the re-pushed page halfway out.
-        if (stack.currentItem === mailDetailPage && stack.depth > 1) stack.pop(StackView.Immediate)
-        else if (mailDetailPage) mailDetailPage.visible = false
+        if (stack.currentItem === mailDetailPage && stack.depth > 1) {
+            stack.pop(StackView.Immediate)
+            resetRetainedReaderVisualState()
+        } else if (mailDetailPage) {
+            mailDetailPage.visible = false
+        }
         inboxList.forceActiveFocus()
     }
     // Move the same reader, not a second document, across the breakpoint.
@@ -724,6 +737,7 @@ ApplicationWindow {
             if (stack.currentItem === mailDetailPage) stack.pop(StackView.Immediate)
             mailDetailPage.parent = readerHost
             mailDetailPage.embeddedMode = true
+            resetRetainedReaderVisualState()
             mailDetailPage.anchors.fill = readerHost
             mailDetailPage.visible = true
         } else if (stack.currentItem !== mailDetailPage) {
@@ -731,7 +745,12 @@ ApplicationWindow {
             mailDetailPage.anchors.fill = null
             mailDetailPage.parent = stack
             mailDetailPage.embeddedMode = false
+            resetRetainedReaderVisualState()
             stack.push(mailDetailPage, StackView.Immediate)
+        } else {
+            mailDetailPage.opacity = 1
+            mailDetailPage.scale = 1
+            mailDetailPage.visible = true
         }
         relocatingReader = false
     }
