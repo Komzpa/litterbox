@@ -6,20 +6,25 @@
 class AndroidMailView : public QQuickItem
 {
     Q_OBJECT
+    Q_PROPERTY(QString documentKey READ documentKey WRITE setDocumentKey NOTIFY documentKeyChanged)
     Q_PROPERTY(QString html READ html WRITE setHtml NOTIFY htmlChanged)
 public:
     explicit AndroidMailView(QQuickItem *parent = nullptr);
     ~AndroidMailView() override;
+    QString documentKey() const { return m_documentKey; }
+    void setDocumentKey(const QString &key);
     QString html() const { return m_html; }
     void setHtml(const QString &html);
     static void initialize();
 signals:
+    void documentKeyChanged();
     void htmlChanged();
     void linkActivated(const QString &link);
 private:
     void synchronize();
     void adoptView(const QJniObject &view);
     void invalidatePlacement();
+    QString m_documentKey;
     QString m_html;
     QJniObject m_view;
     QRect m_rect;

@@ -793,4 +793,87 @@ TestCase {
         compare(retainedReader.y, 0)
         inbox.close()
     }
+
+    function test_archiveContinuationNeverEmitsHybridDocument() {
+        store.clear()
+        store.operations = []
+        const cardA = "43111111-1111-4111-8111-000000000101"
+        const cardB = "43111111-1111-4111-8111-000000000102"
+        const cardC = "43111111-1111-4111-8111-000000000103"
+        store.cached = ({
+            [cardA]: {html: "<p>Meet dot from ChatGPT</p>"},
+            [cardB]: {html: "<p>Allowed origins patch</p>"}
+        })
+        store.append({cardId: cardA, title: "Wrap up with dot", section: "now", card: {
+            id: cardA, title: "Wrap up with dot", source: "mail", section: "now", unread: false,
+            account_name: "darafei@sunbim.io", sender_name: "ChatGPT", sender_address: "noreply@email.openai.com",
+            received_at: "2026-12-05T22:10:00Z", summary: "OpenAI dot", snippet: "OpenAI dot",
+            has_body: true, pinned_rank: null, bundle_id: "", important: false, timed: false, note: "", source_url: ""
+        }})
+        store.append({cardId: cardB, title: "Re: [mvo5/unattended-upgrades] PR #477", section: "now", card: {
+            id: cardB, title: "Re: [mvo5/unattended-upgrades] PR #477", source: "mail", section: "now", unread: false,
+            account_name: "komzpa@gmail.com", sender_name: "Michael Vogt", sender_address: "notifications@github.com",
+            received_at: "2026-12-05T13:46:00Z", summary: "Allowed origins", snippet: "Allowed origins",
+            has_body: true, pinned_rank: null, bundle_id: "", important: false, timed: false, note: "", source_url: ""
+        }})
+        store.append({cardId: cardC, title: "Uncached next message", section: "now", card: {
+            id: cardC, title: "Uncached next message", source: "mail", section: "now", unread: false,
+            account_name: "komzpa@gmail.com", sender_name: "Sender C", sender_address: "c@example.test",
+            received_at: "2026-12-05T12:00:00Z", summary: "Summary C", snippet: "Summary C",
+            has_body: true, pinned_rank: null, bundle_id: "", important: false, timed: false, note: "", source_url: ""
+        }})
+
+        const inbox = createTemporaryObject(inboxComponent, this, {
+            store: store, api: api, updater: updater, timeRules: timeRules, width: 412, height: 915
+        })
+        verify(inbox)
+        inbox.show()
+        inbox.requestActivate()
+        tryCompare(inbox, "active", true)
+        const list = findChild(inbox, "inboxList")
+        const stack = findChild(inbox, "pageStack")
+        positionRow(list, 0)
+        mouseClick(findChild(list.itemAtIndex(0), "openCard-" + cardA))
+        tryCompare(inbox, "readerOpen", true)
+        tryCompare(stack, "depth", 2)
+        tryCompare(stack, "busy", false)
+        const reader = inbox.mailDetailPage
+        verify(reader)
+        verify(waitForPolish(inbox))
+        verify(waitForRendering(reader))
+
+        const seenDocs = []
+        reader.onDocumentHtmlChanged.connect(function() { seenDocs.push(reader.documentHtml) })
+
+        // Archive Card A -> continues onto cached Card B.
+        mouseClick(findChild(reader, "archiveMail"))
+        tryCompare(reader, "cardId", cardB)
+        tryVerify(function() { return reader.documentHtml.indexOf("Allowed origins patch") >= 0 })
+        for (const doc of seenDocs) {
+            if (!doc) continue
+            verify(!(doc.indexOf("PR #477") >= 0 && doc.indexOf("darafei@sunbim.io") >= 0),
+                "Hybrid document mixed Card B title with Card A account: " + doc)
+            verify(!(doc.indexOf("PR #477") >= 0 && doc.indexOf("Meet dot from ChatGPT") >= 0),
+                "Hybrid document mixed Card B title with Card A body: " + doc)
+        }
+
+        // Archive Card B -> continues onto uncached Card C: must clear documentHtml immediately.
+        seenDocs.length = 0
+        verify(waitForPolish(inbox))
+        verify(waitForRendering(reader))
+        mouseClick(findChild(reader, "archiveMail"))
+        tryCompare(reader, "cardId", cardC)
+        compare(reader.documentHtml, "")
+        for (const doc of seenDocs) {
+            verify(doc === "", "Uncached continuation must clear stale document, got: " + doc)
+        }
+
+        // Simulate asynchronous body arrival for Card C.
+        store.cached = Object.assign({}, store.cached, {[cardC]: {html: "<p>Body for C arrived</p>"}})
+        store.mailBodyChanged(cardC)
+        tryVerify(function() { return reader.documentHtml.indexOf("Body for C arrived") >= 0 })
+        verify(reader.documentHtml.indexOf("Uncached next message") >= 0)
+        verify(reader.documentHtml.indexOf("Allowed origins patch") < 0)
+        inbox.close()
+    }
 }

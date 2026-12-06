@@ -822,8 +822,7 @@ ApplicationWindow {
                 const component = Qt.createComponent(page)
                 mailDetailPage = component.createObject(stack, values)
             } else {
-                for (const key of Object.keys(values)) mailDetailPage[key] = values[key]
-                mailDetailPage.reload()
+                mailDetailPage.openCard(values)
             }
             if (!mailDetailPage) return
             readerOpen = true

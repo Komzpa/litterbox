@@ -5,6 +5,8 @@ import Litterbox.Mail 1.0
 WebEngineView {
     id: root
     objectName: "body"
+    property string documentKey: ""
+    property string renderedKey: ""
     property string html: ""
     signal linkActivated(string link)
     backgroundColor: "white"
@@ -15,8 +17,11 @@ WebEngineView {
     onHtmlChanged: {
         const revision = ++htmlRevision
         const nextHtml = html
-        if (loading || loadProgress !== 100 || renderedHtml === "") {
-            renderedHtml = nextHtml
+        const nextKey = root.documentKey
+        const sameKey = nextKey !== "" && nextKey === root.renderedKey
+        if (!sameKey || loading || loadProgress !== 100 || renderedHtml === "" || nextHtml === "") {
+            root.renderedKey = nextKey
+            root.renderedHtml = nextHtml
             return
         }
         // ApplicationWorld is isolated from mail; document JavaScript stays disabled.

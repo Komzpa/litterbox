@@ -65,9 +65,11 @@ void AndroidMailView::adoptView(const QJniObject &view)
     m_creating = false;
     if (!view.isValid()) qFatal("Cannot construct Android mail WebView");
     m_view = view;
-    const QString document = mailDocument(m_html);
-    QNativeInterface::QAndroidApplication::runOnAndroidMainThread([view, document] {
-        view.callMethod<void>("loadMail", "(Ljava/lang/String;)V", QJniObject::fromString(document).object());
+    const QString key = m_documentKey;
+    const QString document = m_html.isEmpty() ? QString() : mailDocument(m_html);
+    QNativeInterface::QAndroidApplication::runOnAndroidMainThread([view, key, document] {
+        view.callMethod<void>("loadMail", "(Ljava/lang/String;Ljava/lang/String;)V",
+                              QJniObject::fromString(key).object(), QJniObject::fromString(document).object());
     });
     invalidatePlacement();
     synchronize();
@@ -82,6 +84,13 @@ AndroidMailView::~AndroidMailView()
     });
 }
 
+void AndroidMailView::setDocumentKey(const QString &key)
+{
+    if (m_documentKey == key) return;
+    m_documentKey = key;
+    emit documentKeyChanged();
+}
+
 void AndroidMailView::setHtml(const QString &html)
 {
     if (m_html == html) return;
@@ -90,9 +99,11 @@ void AndroidMailView::setHtml(const QString &html)
     synchronize();
     const auto view = m_view;
     if (view.isValid()) {
-        const QString document = mailDocument(html);
-        QNativeInterface::QAndroidApplication::runOnAndroidMainThread([view, document] {
-            view.callMethod<void>("loadMail", "(Ljava/lang/String;)V", QJniObject::fromString(document).object());
+        const QString key = m_documentKey;
+        const QString document = html.isEmpty() ? QString() : mailDocument(html);
+        QNativeInterface::QAndroidApplication::runOnAndroidMainThread([view, key, document] {
+            view.callMethod<void>("loadMail", "(Ljava/lang/String;Ljava/lang/String;)V",
+                                  QJniObject::fromString(key).object(), QJniObject::fromString(document).object());
         });
     }
 }

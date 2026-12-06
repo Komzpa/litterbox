@@ -21,6 +21,8 @@ public final class MailView extends WebView {
     private long owner;
     private int documentRevision;
     private boolean hasDocument;
+    private boolean pageFinished;
+    private String currentKey = "";
     private static native void linkClicked(long owner, String url);
 
     public MailView(Context context, long owner) {
@@ -57,6 +59,9 @@ public final class MailView extends WebView {
                 if (request.getUrl().toString().startsWith("data:image/")) return null;
                 return new WebResourceResponse("text/plain", "UTF-8", new ByteArrayInputStream(new byte[0]));
             }
+            @Override public void onPageFinished(WebView view, String url) {
+                pageFinished = true;
+            }
         });
         // File/download links are delivered to Qt's existing cached-file opener.
         setDownloadListener((url, userAgent, disposition, mime, length) -> {
@@ -65,10 +70,30 @@ public final class MailView extends WebView {
         ((Activity) context).addContentView(this, new FrameLayout.LayoutParams(1, 1));
     }
 
-    public void loadMail(String document) {
+    public void loadMail(String key, String document) {
         final int revision = ++documentRevision;
-        if (!hasDocument) {
+        final String normalizedKey = key == null ? "" : key;
+        final boolean empty = document == null || document.isEmpty();
+        final boolean sameKey = !normalizedKey.isEmpty() && normalizedKey.equals(currentKey);
+        if (empty) {
+            currentKey = normalizedKey;
+            hasDocument = false;
+            pageFinished = false;
+            getSettings().setJavaScriptEnabled(false);
+            stopLoading();
+            scrollTo(0, 0);
+            loadDataWithBaseURL("https://litterbox.invalid/",
+                "<!doctype html><html><head><meta name='color-scheme' content='only light'></head><body style='margin:0;background:white'></body></html>",
+                "text/html", "UTF-8", null);
+            return;
+        }
+        if (!hasDocument || !sameKey || !pageFinished) {
+            currentKey = normalizedKey;
             hasDocument = true;
+            pageFinished = false;
+            getSettings().setJavaScriptEnabled(false);
+            stopLoading();
+            scrollTo(0, 0);
             loadDataWithBaseURL("https://litterbox.invalid/", document, "text/html", "UTF-8", null);
             return;
         }
@@ -79,6 +104,7 @@ public final class MailView extends WebView {
         evaluateJavascript("Array.from(document.querySelectorAll(\"main.lb-reader > details.lb-previous[data-lb-key]\")).map(d => [d.getAttribute('data-lb-key'), d.open])", value -> {
             if (revision != documentRevision) return;
             getSettings().setJavaScriptEnabled(false);
+            pageFinished = false;
             String result = document;
             try {
                 JSONArray states = new JSONArray(value);

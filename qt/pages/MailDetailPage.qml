@@ -87,13 +87,24 @@ Kirigami.Page {
     property string saveSource: ""
     property var initialUnread: ({})
     property bool legacyIncomplete: false
-    readonly property bool hasDocument: html !== "" || messages.length > 0
+    property string loadedCardId: ""
+    property bool switchingCard: false
+    readonly property bool hasDocument: !switchingCard && cardId !== "" && loadedCardId === cardId && (html !== "" || messages.length > 0)
     property string bodySource: Qt.platform.os === "android" ? "MailBodyAndroid.qml" : "MailBodyDesktop.qml"
 
     title: root.sourceUrl !== "" ? qsTr("Message") : qsTr("Details")
 
     function readCache() {
-        const body = store.cachedMailBody(cardId)
+        const targetId = cardId
+        if (!targetId) {
+            loadedCardId = ""
+            messages = []
+            html = ""
+            sourceUrl = ""
+            errorText = ""
+            return
+        }
+        const body = store.cachedMailBody(targetId)
         const incoming = body.messages || []
         let flags = Object.assign({}, initialUnread)
         let changed = false
@@ -111,7 +122,26 @@ Kirigami.Page {
         html = body.html || ""
         if ((root.card || {}).source && root.card.source !== "mail") html = fallbackHtml() + html || "<div></div>"
         sourceUrl = body.source_url || ((root.card || {}).source_url || "")
+        loadedCardId = targetId
         errorText = hasDocument ? "" : qsTr("This message is not cached on this device yet.")
+    }
+    function openCard(values) {
+        switchingCard = true
+        loadedCardId = ""
+        messages = []
+        html = ""
+        sourceUrl = ""
+        errorText = ""
+        attachmentError = ""
+        initialUnread = ({})
+        legacyIncomplete = false
+        closing = false
+        if (values) {
+            for (const key of Object.keys(values))
+                root[key] = values[key]
+        }
+        switchingCard = false
+        if (ready && cardId !== "") reload()
     }
     function reload() {
         readCache()
@@ -248,8 +278,16 @@ Kirigami.Page {
     }
     onVisibleChanged: { if (visible) closing = false }
     onCardIdChanged: {
+        if (switchingCard) return
         closing = false
+        loadedCardId = ""
+        messages = []
+        html = ""
+        sourceUrl = ""
+        errorText = ""
+        attachmentError = ""
         initialUnread = ({})
+        legacyIncomplete = false
         if (ready && cardId !== "") reload()
     }
 
@@ -536,7 +574,11 @@ Kirigami.Page {
                 // Android's native WebView is above the Qt scene. Hide it while
                 // a real Qt popup is open, without unloading/resetting its document.
                 visible: Qt.platform.os !== "android" || !root.actualPopupsVisible
-                onLoaded: item.html = Qt.binding(function() { return root.documentHtml })
+                onLoaded: {
+                    if ("documentKey" in item)
+                        item.documentKey = Qt.binding(function() { return root.cardId })
+                    item.html = Qt.binding(function() { return root.documentHtml })
+                }
                 Connections {
                     target: bodyLoader.item
                     function onLinkActivated(link) {
